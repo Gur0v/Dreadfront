@@ -125,8 +125,8 @@ impl Map<'_> {
     fn ship(&mut self, at: Point, tiles: f64, icon: Icon, color: Color) {
         let size = tiles / 2.0 * self.zoom;
         if self.visible(at, size) {
-            self.p.icon(icon, at, size * 1.35, BLACK.with_alpha(0.85));
-            self.p.icon(icon, at, size, color);
+            let rim = (size * 0.12).max(1.0);
+            self.p.rimmed(icon, at, size, color, Some((rim, BLACK.with_alpha(0.85))));
         }
     }
 
@@ -236,11 +236,11 @@ impl Map<'_> {
             self.p.fill(color, &badge);
             let rim = if pointed == Some(b.kind) { WHITE } else { rgb(0x111111).with_alpha(fade) };
             self.p.stroke(r * 0.12, rim, &badge);
-            let low = if sides == 3 { r * 0.12 } else { 0.0 };
+            let (low, glyph) = if sides == 3 { (r * 0.12, 0.46) } else { (0.0, 0.56) };
             self.p.icon(
                 kind_icon(b.kind),
                 (at.x, at.y + low),
-                r * 0.5 / scale.sqrt(),
+                r * glyph / scale.sqrt(),
                 WHITE.with_alpha(fade),
             );
             if b.level > 1 {
@@ -414,8 +414,8 @@ impl Map<'_> {
             let left = at.x - step * (icons.len() as f64 - 1.0) / 2.0;
             for (i, (icon, color)) in icons.into_iter().enumerate() {
                 let spot = (left + step * i as f64, at.y - size * 1.15);
-                self.p.icon(icon, spot, size * 0.5, BLACK.with_alpha(0.7));
-                self.p.icon(icon, spot, size * 0.42, color);
+                let rim = Some(((size * 0.05).max(1.0), BLACK.with_alpha(0.85)));
+                self.p.rimmed(icon, spot, size * 0.46, color, rim);
             }
         }
     }
@@ -440,8 +440,8 @@ impl Map<'_> {
             let fade = (1.0 - age / long) as f32;
             if f.battle {
                 let size = 14.0 * self.s;
-                self.p.icon(Icon::Swords, at, size * 1.15, BLACK.with_alpha(fade));
-                self.p.icon(Icon::Swords, at, size, WHITE.with_alpha(fade));
+                let rim = Some((1.5 * self.s, BLACK.with_alpha(fade)));
+                self.p.rimmed(Icon::Swords, at, size, WHITE.with_alpha(fade), rim);
                 let below = (at.x, at.y + (8.0 * self.zoom).max(26.0 * self.s));
                 let line = Some((2.0, BLACK.with_alpha(fade)));
                 self.p.outlined(&f.text, 18.0 * self.s, below, CENTER, GOLD.with_alpha(fade), line);
