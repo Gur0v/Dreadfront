@@ -74,7 +74,7 @@ impl Hud<'_> {
         if self.game.paused {
             Some("Paused")
         } else if self.game.world.immune() && self.game.me().alive() {
-            Some("Nobody but tribes can be attacked yet")
+            Some("You can't attack nations yet")
         } else {
             None
         }
