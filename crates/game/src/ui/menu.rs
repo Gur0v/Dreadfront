@@ -1,4 +1,5 @@
 //! The round menu on the right mouse button. Entries keep their places, so hands learn them.
+
 use std::f64::consts::{PI, TAU};
 
 use sim::Order;

@@ -1,4 +1,5 @@
 //! Draws a match: the map first, then everything over it.
+
 use vello::peniko::Color;
 use vello::{AaConfig, AaSupport, RenderParams, RendererOptions};
 

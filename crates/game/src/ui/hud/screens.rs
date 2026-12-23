@@ -1,4 +1,5 @@
 //! Before the start, under attack, and the end.
+
 use sim::{Difficulty, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME};

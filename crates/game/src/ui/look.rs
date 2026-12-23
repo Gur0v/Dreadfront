@@ -1,4 +1,5 @@
 //! What each player looks like: name, colors, and where the name goes on the map.
+
 use shaders::Paint;
 use sim::{Role, World};
 use spirv_std::glam::{Vec2, Vec3, vec3};

@@ -1,4 +1,5 @@
 //! What the mouse and the keys do.
+
 use sim::{Difficulty, Order, Role, Weapon};
 use spirv_std::glam::Vec2;
 use vello::kurbo::Rect;

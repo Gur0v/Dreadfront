@@ -1,4 +1,5 @@
 //! Compiles the shaders to the SPIR-V file named by the argument.
+
 use spirv_builder::SpirvBuilder;
 
 fn main() {

@@ -1,4 +1,5 @@
 //! Alliance offers, the event log and the messages in the middle.
+
 use sim::{Order, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME};

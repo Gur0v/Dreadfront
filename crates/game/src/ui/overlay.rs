@@ -1,4 +1,5 @@
 //! Everything on the map itself: buildings, ships, trains, nukes, names and front lines.
+
 use std::f64::consts::{PI, TAU};
 
 use sim::{Kind, POST_RADIUS, RAIL_RADIUS, Role, Weapon, World, arc, sam_range};

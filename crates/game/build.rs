@@ -1,4 +1,5 @@
 //! Has the shaders compiled by the nightly toolchain that rust-gpu needs.
+
 use std::path::Path;
 use std::process::{Command, Stdio};
 

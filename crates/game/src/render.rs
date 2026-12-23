@@ -1,4 +1,5 @@
 //! Draws the map. The CPU only uploads the tiles that changed; the GPU does the rest.
+
 use shaders::{Paint, View};
 use sim::World;
 use wgpu::util::DeviceExt;

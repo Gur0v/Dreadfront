@@ -1,4 +1,5 @@
 //! The panel about whoever the mouse is on, or the picked player.
+
 use sim::{Kind, Order, Role, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME};

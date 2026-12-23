@@ -1,4 +1,5 @@
 //! What part of the map shows, and where things are on the screen.
+
 use shaders::View;
 use spirv_std::glam::{UVec2, Vec2};
 use vello::kurbo::Point;

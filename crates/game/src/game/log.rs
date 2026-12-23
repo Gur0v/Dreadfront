@@ -1,4 +1,5 @@
 //! What the player hears about: the event log, floating numbers and blasts.
+
 use sim::{Event, Role, Weapon};
 use spirv_std::glam::Vec2;
 use vello::peniko::Color;

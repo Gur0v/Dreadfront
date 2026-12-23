@@ -1,4 +1,5 @@
 //! The window, and what happens in it.
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

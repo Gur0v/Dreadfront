@@ -1,4 +1,5 @@
 //! What the player can hold: buildings, ships and nukes.
+
 use sim::{Kind, Order, Weapon, World};
 
 use super::{Game, ME};

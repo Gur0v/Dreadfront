@@ -1,4 +1,5 @@
 //! The bottom panel: troops, gold, the attack slider and what to build.
+
 use sim::{Kind, Order, TICKS_PER_SECOND};
 use vello::kurbo::{BezPath, Line, Point};
 use vello::peniko::Color;
