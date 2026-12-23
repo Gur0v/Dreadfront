@@ -158,11 +158,27 @@ impl App {
     }
 }
 
+fn icon() -> winit::window::Icon {
+    let file = std::io::Cursor::new(include_bytes!("../../../assets/icon.png"));
+    let mut image = png::Decoder::new(file).read_info().expect("a valid image");
+    let mut pixels = vec![0; image.output_buffer_size().expect("it's small")];
+    let info = image.next_frame(&mut pixels).expect("a valid image");
+    winit::window::Icon::from_rgba(pixels, info.width, info.height).expect("four bytes per pixel")
+}
+
 async fn open(event_loop: &ActiveEventLoop) -> Gpu {
     let attributes = Window::default_attributes()
         .with_title("Dreadfront")
         .with_inner_size(PhysicalSize::new(1600, 900))
-        .with_min_inner_size(LogicalSize::new(768, 560));
+        .with_min_inner_size(LogicalSize::new(768, 560))
+        .with_window_icon(Some(icon()));
+    // Wayland takes the icon from the desktop file of this name.
+    #[cfg(target_os = "linux")]
+    let attributes = winit::platform::wayland::WindowAttributesExtWayland::with_name(
+        attributes,
+        "dreadfront",
+        "dreadfront",
+    );
     let window = Arc::new(event_loop.create_window(attributes).expect("a window"));
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
         event_loop.owned_display_handle(),

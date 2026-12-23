@@ -6,6 +6,17 @@ A real-time strategy game about swallowing the map. Native desktop, written in R
 cargo run --release
 ```
 
+To install it on Linux with its icon and an entry in the app menu:
+
+```bash
+cargo install --locked --path crates/game
+install -Dm644 assets/icon.svg ~/.local/share/icons/hicolor/scalable/apps/dreadfront.svg
+install -Dm644 assets/dreadfront.desktop -t ~/.local/share/applications
+sed -i "s|^Exec=.*|Exec=$HOME/.cargo/bin/dreadfront|" ~/.local/share/applications/dreadfront.desktop
+```
+
+The last line is for desktops that don't look for programs in `~/.cargo/bin`. On Wayland the taskbar icon comes from these files too.
+
 Pick how strong the nations are, click where to start, then own 80% of the land.
 
 | Control | What it does |

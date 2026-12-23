@@ -9,6 +9,7 @@ publish.workspace = true
 bytemuck.workspace = true
 # The default features need fontconfig on Linux, for system fonts the game doesn't use.
 parley = { version = "0.14", default-features = false, features = ["std", "bytemuck"] }
+png = "0.18"
 pollster = "0.4"
 shaders.workspace = true
 sim.workspace = true

@@ -568,3 +568,8 @@ impl Game {
         self.run(3.5);
     }
 }
+
+#[test]
+fn the_window_icon_decodes() {
+    crate::icon();
+}

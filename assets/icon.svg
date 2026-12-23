@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Dreadfront</title>
+  <!-- On a grid of 16, so that every edge is sharp at 16 pixels. -->
+  <rect width="256" height="256" rx="24" fill="#19191b"/>
+  <path fill="#ededed" d="M48 48H96V112H128V160H160V201.3A80 80 0 0 1 128 208H48Z"/>
+  <path fill="#f0625f" d="M112 48H128A80 80 0 0 1 176 192V144H144V96H112Z"/>
+</svg>
