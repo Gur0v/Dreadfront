@@ -34,9 +34,8 @@ pub fn tool_icon(tool: Tool) -> Icon {
 
 /// Between panels and the edges of the window, and inside panels.
 const GAP: f64 = 8.0;
-const RADIUS: f64 = 12.0;
-/// Things inside a panel follow its corners: its radius less the gap.
-const INNER: f64 = RADIUS - GAP;
+/// The corners of everything: panels, buttons and bars.
+pub const RADIUS: f64 = 4.0;
 /// The bottom panel: ten 44 pixel buttons, 4 apart.
 const WIDTH: f64 = 492.0;
 /// The height of the panel on the start screen.
@@ -98,12 +97,12 @@ impl Hud<'_> {
     }
 
     fn block(&mut self, x: f64, y: f64, w: f64, h: f64, color: Color) {
-        self.p.fill(color, &RoundedRect::from_rect(self.rect(x, y, w, h), INNER * self.s));
+        self.p.fill(color, &RoundedRect::from_rect(self.rect(x, y, w, h), RADIUS * self.s));
     }
 
     fn frame(&mut self, x: f64, y: f64, w: f64, h: f64, color: Color) {
         let line = self.rect(x, y, w, h).inset(-0.75 * self.s);
-        self.p.stroke(1.5 * self.s, color, &RoundedRect::from_rect(line, (INNER - 0.75) * self.s));
+        self.p.stroke(1.5 * self.s, color, &RoundedRect::from_rect(line, (RADIUS - 0.75) * self.s));
     }
 
     fn text(&mut self, text: &str, size: f64, x: f64, y: f64, align: f64, color: Color) {
@@ -121,7 +120,7 @@ impl Hud<'_> {
         if !main {
             self.frame(x, y, w, h, INK.with_alpha(0.08));
         }
-        self.press((x, y, w, h), INNER, if main { BLACK } else { INK }, action);
+        self.press((x, y, w, h), if main { BLACK } else { INK }, action);
         self.strong(name, 14.0, x + w / 2.0, y + h / 2.0, CENTER, ink);
     }
 
@@ -135,17 +134,17 @@ impl Hud<'_> {
         }
         self.block(x, y, home, 24.0, OURS_AREA);
         // The teeth need room before the end, and something to stand on.
-        if home > INNER && home + 5.0 < w {
+        if home > RADIUS && home + 5.0 < w {
             let mut edge = BezPath::new();
             let point = |x: f64, y: f64| Point::new(x * self.s, y * self.s);
-            edge.move_to(point(x + home - INNER, y));
+            edge.move_to(point(x + home - RADIUS, y));
             for tooth in 0..3 {
                 let top = y + 8.0 * tooth as f64;
                 edge.line_to(point(x + home, top));
                 edge.line_to(point(x + home + 5.0, top + 4.0));
                 edge.line_to(point(x + home, top + 8.0));
             }
-            edge.line_to(point(x + home - INNER, y + 24.0));
+            edge.line_to(point(x + home - RADIUS, y + 24.0));
             edge.close_path();
             self.p.fill(OURS_AREA, &edge);
         }
@@ -161,23 +160,17 @@ impl Hud<'_> {
 
     /// A clickable area; tells whether the mouse is on it.
     fn button(&mut self, x: f64, y: f64, w: f64, h: f64, action: Action) -> bool {
-        self.press((x, y, w, h), INNER, INK, action)
+        self.press((x, y, w, h), INK, action)
     }
 
-    /// The same with corners to match what it lies on, and the color that shows on it.
-    fn press(
-        &mut self,
-        (x, y, w, h): (f64, f64, f64, f64),
-        radius: f64,
-        shade: Color,
-        action: Action,
-    ) -> bool {
+    /// The same, with the color that shows on it.
+    fn press(&mut self, (x, y, w, h): (f64, f64, f64, f64), shade: Color, action: Action) -> bool {
         let area = self.rect(x, y, w, h);
         self.p.hits.push((area, action));
         let over = self.over(x, y, w, h);
         if over {
             let much = if self.game.pressing(action) { 0.22 } else { 0.1 };
-            self.p.fill(shade.with_alpha(much), &RoundedRect::from_rect(area, radius * self.s));
+            self.p.fill(shade.with_alpha(much), &RoundedRect::from_rect(area, RADIUS * self.s));
         }
         over
     }
@@ -243,7 +236,7 @@ impl Hud<'_> {
             let picked = game.tool == Some(tool);
             self.block(bx, by, size, tall, if picked { INK } else { RAISED });
             let shade = if picked { BLACK } else { INK };
-            if self.press((bx, by, size, tall), INNER, shade, Action::Pick(tool)) {
+            if self.press((bx, by, size, tall), shade, Action::Pick(tool)) {
                 hovered = Some((tool, i, bx + size / 2.0));
             }
             let (ink, quiet) = if picked { (PANEL, PANEL) } else { (INK.with_alpha(fade), MUTED) };
@@ -364,17 +357,17 @@ impl Hud<'_> {
             let x = left + (i % 2) as f64 * (wide + 4.0);
             // From the bottom up, so that a new one doesn't move the others.
             let y = bottom - GAP - 32.0 * (i / 2) as f64 - 28.0;
-            self.p.panel(self.rect(x, y, wide, 28.0), 8.0, self.s);
+            self.p.panel(self.rect(x, y, wide, 28.0), RADIUS, self.s);
             let fade = if row.faded { 0.82 } else { 1.0 };
             if let Some(go) = row.go {
-                self.press((x, y, wide - 28.0, 28.0), 8.0, INK, Action::Go(go));
+                self.press((x, y, wide - 28.0, 28.0), INK, Action::Go(go));
             }
             self.icon(row.icon, x + 16.0, y + 14.0, 7.0, row.color.with_alpha(fade));
             let count = self.p.width(&row.count, 13.0);
             self.strong(&row.count, 13.0, x + 32.0, y + 14.0, LEFT, row.color.with_alpha(fade));
             self.text(&row.text, 13.0, x + 40.0 + count, y + 14.0, LEFT, INK.with_alpha(fade));
             if let Some((icon, action)) = row.button {
-                self.press((x + wide - 28.0, y, 28.0, 28.0), 8.0, INK, action);
+                self.press((x + wide - 28.0, y, 28.0, 28.0), INK, action);
                 self.icon(icon, x + wide - 14.0, y + 14.0, 6.0, SOFT);
             }
         }
@@ -406,7 +399,7 @@ impl Hud<'_> {
     fn leaderboard(&mut self) {
         let world = &self.game.world;
         self.panel(GAP, GAP, 40.0, 40.0);
-        self.press((GAP + 4.0, GAP + 4.0, 32.0, 32.0), RADIUS - 4.0, INK, Action::Leaderboard);
+        self.press((GAP + 4.0, GAP + 4.0, 32.0, 32.0), INK, Action::Leaderboard);
         self.icon(Icon::Crown, GAP + 20.0, GAP + 20.0, 9.0, if self.game.leaderboard { INK } else { MUTED });
         if !self.game.leaderboard {
             return;
@@ -516,9 +509,9 @@ impl Hud<'_> {
         let clock = format!("{:02}:{:02}", seconds / 60, seconds % 60);
         let middle = GAP + 20.0;
         self.strong(&clock, 16.0, x + 16.0, middle, LEFT, INK);
-        self.press((x + 88.0, GAP + 4.0, 40.0, 32.0), RADIUS - 4.0, INK, Action::Speed);
+        self.press((x + 88.0, GAP + 4.0, 40.0, 32.0), INK, Action::Speed);
         self.text(&format!("{}x", SPEEDS[self.game.speed]), 14.0, x + 108.0, middle, CENTER, SOFT);
-        self.press((x + 132.0, GAP + 4.0, 40.0, 32.0), RADIUS - 4.0, INK, Action::Pause);
+        self.press((x + 132.0, GAP + 4.0, 40.0, 32.0), INK, Action::Pause);
         let icon = if self.game.paused { Icon::Play } else { Icon::Pause };
         self.icon(icon, x + 152.0, middle, 8.0, INK);
     }
@@ -604,7 +597,7 @@ impl Hud<'_> {
             let (y, age) = (y + 48.0, self.game.now - born);
             let area = self.rect(x - wide / 2.0, y - 16.0, wide, 32.0);
             self.p.fade((age / 0.14).min((2.0 - age) / 0.2).clamp(0.0, 1.0), area.inflate(16.0, 16.0));
-            self.p.panel(area, 8.0, self.s);
+            self.p.panel(area, RADIUS, self.s);
             self.text(toast, 14.0, x, y, CENTER, HOSTILE);
             self.p.end_fade();
         }

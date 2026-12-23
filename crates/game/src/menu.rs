@@ -208,7 +208,7 @@ impl Menu {
         let fits = below + 40.0 * s <= game.screen.y as f64;
         let top = if fits { below } else { self.at.y - (PLATE + 40.0) * s };
         let tip = vello::kurbo::Rect::from_origin_size((self.at.x - wide / 2.0, top), (wide, 32.0 * s));
-        painter.panel(tip, 8.0, s);
+        painter.panel(tip, crate::hud::RADIUS, s);
         let ink = if named.does.is_some() { INK } else { MUTED };
         painter.strong(&named.name, 14.0 * s, (tip.x0 + 12.0 * s, top + 16.0 * s), LEFT, ink);
         if let Some(price) = price {
