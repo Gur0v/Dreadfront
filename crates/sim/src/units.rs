@@ -33,6 +33,11 @@ impl Kind {
         Self::ALL.get((tile::building(tile) as usize).wrapping_sub(1)).copied()
     }
 
+    /// Whether trains stop at it.
+    pub(crate) fn is_station(self) -> bool {
+        matches!(self, Kind::City | Kind::Port | Kind::Factory)
+    }
+
     pub const fn build_ticks(self) -> u32 {
         TICKS_PER_SECOND
             * match self {
@@ -239,7 +244,7 @@ impl World {
     pub(crate) fn demolish(&mut self, player: u32, at: u32) {
         let mine =
             player != tile::NOBODY && self.tiles.get(at as usize).is_some_and(|&t| tile::owner(t) == player);
-        if !mine || self.tick < self.players[player as usize].next_demolition {
+        if !mine || !self.players[player as usize].can_demolish(self.tick) {
             return;
         }
         if let Some(b) = self.buildings.iter_mut().find(|b| b.at == at && b.gone.is_none()) {

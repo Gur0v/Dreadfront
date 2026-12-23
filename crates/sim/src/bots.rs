@@ -21,6 +21,9 @@ impl World {
         if me.role == Role::Human || !me.alive() {
             return Vec::new();
         }
+        if me.role == Role::Nation && me.skill > Difficulty::Easy {
+            return self.plan(player);
+        }
         let second = TICKS_PER_SECOND as f64;
         let (least, spread) = match me.role {
             Role::Tribe => (4.0, 3.9),
@@ -84,7 +87,7 @@ impl World {
                 orders.push(Order::Ally { player, with: ally });
             }
         }
-        if me.tick_free(self.tick)
+        if me.can_demolish(self.tick)
             && let Some(b) = self.buildings.iter().find(|b| self.owner(b.at) == player && b.gone.is_none())
         {
             orders.push(Order::Demolish { player, at: b.at });
@@ -133,20 +136,18 @@ impl World {
             orders.push(nuke);
         }
         if let Some((target, troops)) = self.pick_fight(player, &rivals) {
-            let human = target != 0 && self.role(target) == Role::Human && !self.is_traitor(target);
-            let mercy = self.difficulty.pick([75, 25, 0, 0]);
             let answering = self.attacker(player) == Some(target);
-            if troops > 0 && (!human || answering || self.roll(player, 4, 100) >= mercy) {
+            if troops > 0 && (answering || !self.spares(player, target)) {
                 orders.push(Order::Attack { player, target, troops });
             }
         }
         let landlocked = rivals.is_empty();
         if self.roll(player, 5, if landlocked { 5 } else { 10 }) == 0 {
-            orders.extend(self.raid(player));
+            orders.extend(self.raid(player, self.players[player as usize].troops));
         }
     }
 
-    fn answer_requests(&self, player: u32, orders: &mut Vec<Order>) {
+    pub(crate) fn answer_requests(&self, player: u32, orders: &mut Vec<Order>) {
         let me = &self.players[player as usize];
         let friends = self.allies(player).count() as u32;
         let easy = self.difficulty == Difficulty::Easy;
@@ -232,8 +233,15 @@ impl World {
         Some((target, spare))
     }
 
+    /// Whether a nation lets a human off this time.
+    pub(crate) fn spares(&self, player: u32, target: u32) -> bool {
+        let human = target != tile::NOBODY && self.role(target) == Role::Human;
+        let mercy = self.difficulty.pick([75, 25, 0, 0]);
+        human && !self.is_traitor(target) && self.roll(player, 4, 100) < mercy
+    }
+
     /// Sends a boat to a spot nearby, free or tribal land first.
-    fn raid(&self, player: u32) -> Option<Order> {
+    pub(crate) fn raid(&self, player: u32, home: u64) -> Option<Order> {
         let me = &self.players[player as usize];
         let (x, y) = me.center()?;
         let spots: Vec<u32> = (0..60)
@@ -251,9 +259,9 @@ impl World {
             self.owner(t) == tile::NOBODY && self.tiles[t as usize] & tile::FALLOUT == 0
                 || self.owner(t) != tile::NOBODY && self.role(self.owner(t)) == Role::Tribe
         });
-        let weaker = |t: &&u32| self.players[self.owner(**t) as usize].troops < me.troops / 5;
+        let weaker = |t: &&u32| self.players[self.owner(**t) as usize].troops < home / 5;
         let to = *easy.or_else(|| spots.iter().find(weaker))?;
-        Some(Order::Boat { player, to, troops: me.troops / 5 })
+        Some(Order::Boat { player, to, troops: home / 5 })
     }
 
     /// What a nation spends its gold on.
@@ -324,7 +332,7 @@ impl World {
     }
 
     /// Fires the best nuke a nation can pay for at whoever it dislikes most.
-    fn aim(&self, player: u32) -> Option<Order> {
+    pub(crate) fn aim(&self, player: u32) -> Option<Order> {
         let me = &self.players[player as usize];
         if me.finished[Kind::Silo as usize] == 0 || me.gold < self.weapon_price(Weapon::Atom) {
             return None;
@@ -349,8 +357,7 @@ impl World {
         } else {
             Weapon::Atom
         };
-        let human = self.role(target) == Role::Human && !self.is_traitor(target);
-        if human && self.roll(player, 12, 100) < self.difficulty.pick([75, 25, 0, 0]) {
+        if self.spares(player, target) {
             return None;
         }
         // Buildings first, then anywhere.
@@ -375,18 +382,11 @@ impl World {
     }
 
     /// A tile of the player's, from a row picked with `salt`.
-    fn some_tile(&self, player: u32, salt: u32) -> Option<u32> {
+    pub(crate) fn some_tile(&self, player: u32, salt: u32) -> Option<u32> {
         let (top, bottom) = self.players[player as usize].rows?;
         let y = top + map::hash(salt, player, 14) % (bottom - top + 1);
         let row = y * self.width..(y + 1) * self.width;
         let mine: Vec<u32> = row.filter(|&t| self.owner(t) == player).collect();
         mine.get(map::hash(salt, player, 15) as usize % mine.len().max(1)).copied()
-    }
-}
-
-impl crate::Player {
-    /// Whether another demolition can start.
-    fn tick_free(&self, tick: u32) -> bool {
-        tick >= self.next_demolition
     }
 }

@@ -74,8 +74,9 @@ impl Menu {
         }
         let (world, target) = (&game.world, game.world.owner(self.tile));
         if target != ME && world.allied(ME, target) {
+            let can_give = world.can_give(ME, target).is_ok();
             let give = Order::Give { player: ME, to: target, troops: game.sends(), gold: 0 };
-            return Self::entry(Icon::Swords, ALLIED, "Send troops", Some(Do::Order(give)));
+            return Self::entry(Icon::Swords, ALLIED, "Send troops", can_give.then_some(Do::Order(give)));
         }
         let land = tile::is_land(world.tiles[self.tile as usize]);
         let can = land && world.can_attack(ME, target).is_ok() && world.in_reach(ME, self.tile);
@@ -92,7 +93,7 @@ impl Menu {
                 color: INK,
                 name: tool.name().into(),
                 price: Some(tool.price(world)),
-                does: tool.place(world, at, false).ok().map(|(order, _)| Do::Order(order)),
+                does: tool.place(game, at, false).ok().map(|(order, _)| Do::Order(order)),
             };
             tools.iter().map(entry).collect()
         };
@@ -107,7 +108,9 @@ impl Menu {
             let near = world.buildings.iter().filter(|b| world.owner(b.at) == ME && b.gone.is_none());
             let near =
                 near.filter(|b| world.distance(b.at, at) <= 5 * 5).min_by_key(|b| world.distance(b.at, at));
-            let demolish = near.map(|b| Do::Order(Order::Demolish { player: ME, at: b.at }));
+            let demolish = near
+                .filter(|_| game.me().can_demolish(world.tick))
+                .map(|b| Do::Order(Order::Demolish { player: ME, at: b.at }));
             return vec![
                 info,
                 Self::entry(Icon::Trash, HOSTILE, "Demolish", demolish),
@@ -124,7 +127,12 @@ impl Menu {
                 info,
                 Self::entry(Icon::Broken, color, "Break alliance", Some(leave)),
                 Self::entry(Icon::Ally, ALLIED, "Extend alliance", ask),
-                Self::entry(Icon::Coin, GOLD, "Send gold", Some(Do::Order(gold))),
+                Self::entry(
+                    Icon::Coin,
+                    GOLD,
+                    "Send gold",
+                    world.can_give(ME, who).is_ok().then_some(Do::Order(gold)),
+                ),
             ];
         }
         let sail = Order::Boat { player: ME, to: at, troops: game.sends() };

@@ -99,7 +99,8 @@ impl Tool {
 
     /// The order a click at the tile gives, and the tile it's about, or why there is none.
     /// `new` builds next to a building of the same kind instead of upgrading it.
-    pub fn place(self, world: &World, at: u32, new: bool) -> Result<(Order, u32), &'static str> {
+    pub fn place(self, game: &Game, at: u32, new: bool) -> Result<(Order, u32), &'static str> {
+        let world = &game.world;
         match self {
             Tool::Build(kind) => {
                 let mine = world.buildings.iter().filter(|b| b.kind == kind && world.owner(b.at) == ME);
@@ -114,7 +115,7 @@ impl Tool {
             Tool::Warship => world.can_buy_warship(ME, at).map(|_| (Order::Warship { player: ME, at }, at)),
             Tool::Nuke(weapon) => world
                 .can_nuke(ME, weapon, at)
-                .map(|_| (Order::Nuke { player: ME, weapon, at, flip: false }, at)),
+                .map(|_| (Order::Nuke { player: ME, weapon, at, flip: game.flip }, at)),
         }
     }
 }
@@ -216,6 +217,10 @@ pub struct Game {
     pub pointed: Option<(u32, f64)>,
     /// Who the alliance cards are from, and since when it's these.
     pub cards: (Vec<u32>, f64),
+    /// Who the info panel deals with and whether they're an ally, and since when.
+    pub deal: (Option<(u32, bool)>, f64),
+    /// When this match was set up.
+    born: f64,
     pub labels: Vec<Label>,
     next_labels: f64,
     /// Where the troop counts on the fronts are, by attacker and target.
@@ -268,6 +273,8 @@ impl Game {
             ended: None,
             pointed: None,
             cards: Default::default(),
+            deal: Default::default(),
+            born: f64::NEG_INFINITY,
             labels: Vec::new(),
             next_labels: 0.0,
             fronts: HashMap::new(),
@@ -349,7 +356,9 @@ impl Game {
     /// The tile under the mouse, unless a panel is.
     pub fn hover(&self) -> Option<u32> {
         let at = self.world_at(self.mouse).floor();
-        let on_map = at.cmpge(Vec2::ZERO).all() && at.cmplt(self.size()).all();
+        // It's at -1 while outside the window.
+        let on_map =
+            self.mouse.cmpge(Vec2::ZERO).all() && at.cmpge(Vec2::ZERO).all() && at.cmplt(self.size()).all();
         (on_map && self.under_mouse().is_none() && self.menu.is_none())
             .then(|| at.y as u32 * self.world.width + at.x as u32)
     }
@@ -445,12 +454,18 @@ impl Game {
         self.ended = (over && !self.watching).then(|| self.ended.unwrap_or(now));
         match self.hover().map(|t| self.world.owner(t)).filter(|&p| self.world.is_player(p)) {
             Some(who) => self.pointed = Some((who, now)),
+            // The panel itself may lie over the country.
+            None if self.under_mouse().is_some() => {}
             // Short gaps between countries don't make the panel blink.
             None => self.pointed = self.pointed.filter(|p| now < p.1 + 0.15),
         }
         let cards: Vec<u32> = self.offers().iter().map(|o| o.0).collect();
         if cards != self.cards.0 {
             self.cards = (cards, now);
+        }
+        let deal = self.pinned.map(|p| (p, self.world.allied(ME, p)));
+        if deal != self.deal.0 {
+            self.deal = (deal, now);
         }
 
         let mut fronts = HashMap::new();
@@ -471,7 +486,7 @@ impl Game {
         // Shift gives these keys other meanings.
         let pan = if self.shift() { Vec2::ZERO } else { Vec2::new(x, y) };
         if pan != Vec2::ZERO || zoom != 0.0 {
-            self.fly = None;
+            (self.fly, self.menu) = (None, None);
             self.center += pan * PAN * dt / self.zoom;
             self.zoom_by((zoom * dt * 4.0).exp(), self.screen / 2.0);
         }
@@ -567,7 +582,9 @@ impl Game {
                 self.alarm = Some((HOSTILE, self.now));
             }
             Event::Betrayed { by: ME, ally } => {
-                self.write(WARNING, format!("You betrayed {} and are a traitor for 30s", name(ally)));
+                // Nobody minds betraying a traitor.
+                let price = if self.world.is_traitor(ME) { " and are a traitor for 30s" } else { "" };
+                self.write(WARNING, format!("You betrayed {}{price}", name(ally)));
             }
             Event::Expired { a, b } if a == ME || b == ME => {
                 let other = name(if a == ME { b } else { a });
@@ -638,11 +655,15 @@ impl Game {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let up = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y * 100.0,
+                    // Some systems turn the wheel sideways while shift is down.
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        (if y == 0.0 && self.shift() { x } else { y }) * 100.0
+                    }
                     MouseScrollDelta::PixelDelta(d) => d.y as f32,
                 };
                 if self.shift() {
-                    self.change_share(up.signum() as i32 * 10);
+                    // Even the slowest turn counts.
+                    self.change_share(((up / 10.0).abs().ceil() * up.signum()) as i32);
                 } else if up.abs() >= 2.0 {
                     (self.fly, self.menu) = (None, None);
                     self.zoom_by(1.0 / (1.0 - up.clamp(-500.0, 500.0) / 600.0), self.mouse);
@@ -684,7 +705,11 @@ impl Game {
         self.pinned = None;
         let Some(at) = self.hover() else { return };
         if self.world.spawning() {
-            return self.orders.push(Order::Spawn { player: ME, at });
+            // The second half of a double click on "New game" doesn't pick a start.
+            if self.now - self.born > 0.4 {
+                self.orders.push(Order::Spawn { player: ME, at });
+            }
+            return;
         }
         if !self.me().alive() {
             return;
@@ -733,15 +758,10 @@ impl Game {
 
     fn place(&mut self, at: u32) {
         let Some(tool) = self.tool else { return };
-        match tool.place(&self.world, at, self.held.contains(&KeyCode::KeyH)) {
-            Ok((mut order, _)) => {
-                if let Order::Nuke { flip, weapon, .. } = &mut order {
-                    *flip = self.flip;
-                    // Bombs stay picked for the next one.
-                    if *weapon == Weapon::Mirv {
-                        self.tool = None;
-                    }
-                } else {
+        match tool.place(self, at, self.held.contains(&KeyCode::KeyH)) {
+            Ok((order, _)) => {
+                // Bombs stay picked for the next one.
+                if !matches!(tool, Tool::Nuke(Weapon::Atom | Weapon::Hydrogen)) {
                     self.tool = None;
                 }
                 self.orders.push(order);
@@ -768,8 +788,13 @@ impl Game {
             Action::Go(to) => self.fly = Some(to),
             Action::Strike(target) => self.hit_back(target),
             Action::TradeAll { stop } => {
-                let others =
-                    (1..self.world.players.len() as u32).filter(|&p| self.world.is_player(p) && p != ME);
+                let others = (1..self.world.players.len() as u32)
+                    .filter(|&p| self.world.is_player(p) && p != ME)
+                    // Bans after an attack end by themselves; these don't.
+                    .filter(|&p| {
+                        let ban = self.world.embargoes.get(&(ME, p));
+                        if stop { ban != Some(&u32::MAX) } else { ban.is_some() }
+                    });
                 self.orders.extend(others.map(|on| Order::Embargo { player: ME, on, stop }));
             }
             Action::Say(why) => self.say(why),
@@ -786,7 +811,7 @@ impl Game {
     fn restart(&mut self, difficulty: Difficulty) {
         let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis() as u32);
         let (now, screen, scale, mouse, share) = (self.now, self.screen, self.scale, self.mouse, self.share);
-        *self = Self { now, screen, scale, mouse, share, ..Self::new(seed, difficulty) };
+        *self = Self { now, born: now, screen, scale, mouse, share, ..Self::new(seed, difficulty) };
         self.fit();
     }
 
@@ -875,13 +900,21 @@ impl Game {
                 Err(why) => self.say(why),
             },
             KeyCode::KeyL if someone => self.orders.push(Order::Betray { player: ME, ally: who }),
-            KeyCode::KeyN if someone => self.orders.push(Order::Target { player: ME, who }),
-            KeyCode::KeyJ if someone => {
-                self.orders.push(Order::Give { player: ME, to: who, troops: self.me().troops / 3, gold: 0 });
-            }
-            KeyCode::KeyO if someone => {
-                self.orders.push(Order::Give { player: ME, to: who, troops: 0, gold: self.me().gold / 3 });
-            }
+            KeyCode::KeyN if someone => match self.world.can_target(ME, who) {
+                Ok(()) => self.orders.push(Order::Target { player: ME, who }),
+                Err(why) => self.say(why),
+            },
+            KeyCode::KeyJ | KeyCode::KeyO if someone => match self.world.can_give(ME, who) {
+                Ok(()) => {
+                    let (troops, gold) = if key == KeyCode::KeyJ {
+                        (self.me().troops / 3, 0)
+                    } else {
+                        (0, self.me().gold / 3)
+                    };
+                    self.orders.push(Order::Give { player: ME, to: who, troops, gold });
+                }
+                Err(why) => self.say(why),
+            },
             _ => {}
         }
     }

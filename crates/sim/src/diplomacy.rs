@@ -73,8 +73,13 @@ impl World {
         }
         if let Some(alliance) = self.alliance(player, with) {
             let side = (player > with) as usize;
-            let open = alliance.ends <= self.tick + RENEW_TICKS && !alliance.extend[side];
-            return if open { Ok(()) } else { Err("You are already allies") };
+            return if alliance.extend[side] {
+                Err("You already asked to extend")
+            } else if alliance.ends > self.tick + RENEW_TICKS {
+                Err("Too early to extend your alliance")
+            } else {
+                Ok(())
+            };
         }
         let asked = self.asked.get(&(player, with));
         let waiting = asked.is_some_and(|&t| self.tick < t + ASK_AGAIN);

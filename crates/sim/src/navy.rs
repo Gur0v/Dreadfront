@@ -233,6 +233,7 @@ impl World {
         let ln2 = std::f64::consts::LN_2;
         let calm = (1.0 - sigmoid(ln2 / 50.0 * (at_sea - 330.0)))
             .max(0.25 * (1.0 - sigmoid(ln2 / 100.0 * (at_sea - 800.0))));
+        let mut charted = false;
         for i in 0..self.buildings.len() {
             let b = &self.buildings[i];
             if b.kind != Kind::Port
@@ -252,8 +253,15 @@ impl World {
                     break;
                 }
             }
+            let to = sent.then(|| self.trade_partner(at)).flatten();
+            // Finding a lane takes milliseconds: one a tick, the others try again in a second.
+            if to.is_some_and(|to| !self.lanes.0.contains_key(&(at, to)))
+                && std::mem::replace(&mut charted, true)
+            {
+                continue;
+            }
             self.buildings[i].failures = if sent { 0 } else { failures + level };
-            if let Some(to) = sent.then(|| self.trade_partner(at)).flatten()
+            if let Some(to) = to
                 && let Some(path) = self.lane(at, to)
             {
                 let id = self.id();
@@ -439,7 +447,7 @@ impl World {
             }
             ship.health = ship.health.min(ship.max_health());
         }
-        if ship.health >= ship.max_health() {
+        if ship.health >= ship.max_health() || port.is_none() {
             ship.docking = false;
         } else if ship.health < 0.75 * ship.max_health() && self.tick >= ship.ordered && !ship.docking {
             ship.docking = port.is_some();

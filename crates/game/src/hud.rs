@@ -480,8 +480,6 @@ impl Hud<'_> {
                 };
                 deeds.push(("Send troops", INK, give(game.sends(), 0)));
                 deeds.push(("Send gold", INK, give(0, game.me().gold / 3)));
-                let ally =
-                    if world.can_ally(ME, id).is_ok() { ally } else { Action::Say("Too early to extend") };
                 deeds.push(("Extend", ALLIED, ally));
                 deeds.push(("Break", HOSTILE, Action::Order(Order::Betray { player: ME, ally: id })));
             } else {
@@ -495,10 +493,12 @@ impl Hud<'_> {
         let words: f64 = deeds.iter().map(|d| self.p.width(d.0, 14.0)).sum();
         let spare = (close - words) / deeds.len().max(1) as f64 - 4.0;
         let mut at = x;
+        // Right after they change, a click could hit the wrong one.
+        let settled = game.now - game.deal.1 > 0.3;
         for (name, ink, action) in deeds {
             let wide = self.p.width(name, 14.0) + spare;
             self.block(at, y, wide, 32.0, RAISED);
-            self.press((at, y, wide, 32.0), INK, action);
+            self.press((at, y, wide, 32.0), INK, if settled { action } else { Action::Nothing });
             let ink = if matches!(action, Action::Say(_)) { MUTED } else { ink };
             self.strong(name, 14.0, at + wide / 2.0, y + 16.0, CENTER, ink);
             at += wide + 4.0;
@@ -637,12 +637,13 @@ impl Hud<'_> {
         for line in self.game.log.iter().take(6) {
             let age = self.game.now - line.born;
             let fade = (age / 0.14).min(1.0).min((8.0 - age) / 0.2).max(0.0) as f32;
-            if y - 28.0 < highest {
+            if y - 24.0 < highest {
                 break;
             }
-            y -= 28.0;
+            y -= 24.0;
             self.block(x, y, wide, 24.0, PANEL.with_alpha(0.95 * fade));
             self.text(&line.text, 14.0, x + 16.0, y + 12.0, LEFT, line.color.with_alpha(fade));
+            y -= 4.0;
         }
     }
 

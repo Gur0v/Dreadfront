@@ -67,18 +67,9 @@ impl World {
 
     /// Lays rails to one building near a factory that has none, and drops dead ones.
     fn lay_rails(&mut self) {
-        let station = |t: u32| {
-            matches!(Kind::of(self.tiles[t as usize]), Some(Kind::City | Kind::Port | Kind::Factory))
-        };
-        let live = |r: &Rail| station(r.a) && station(r.b);
-        if !self.rails.iter().all(live) {
-            let tiles = &self.tiles;
-            self.rails.retain(|r| {
-                [r.a, r.b].iter().all(|&t| {
-                    matches!(Kind::of(tiles[t as usize]), Some(Kind::City | Kind::Port | Kind::Factory))
-                })
-            });
-        }
+        let tiles = &self.tiles;
+        let live = |t: u32| Kind::of(tiles[t as usize]).is_some_and(Kind::is_station);
+        self.rails.retain(|r| live(r.a) && live(r.b));
         let factories: Vec<u32> = self
             .buildings
             .iter()
@@ -89,7 +80,7 @@ impl World {
         let stations: Vec<u32> = self
             .buildings
             .iter()
-            .filter(|b| matches!(b.kind, Kind::City | Kind::Port | Kind::Factory) && b.done <= self.tick)
+            .filter(|b| b.kind.is_station() && b.done <= self.tick)
             .map(|b| b.at)
             .filter(|&b| factories.iter().any(|&f| self.distance(f, b) <= reach))
             .collect();

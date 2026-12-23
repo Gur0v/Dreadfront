@@ -319,7 +319,8 @@ impl Map<'_> {
             let color = look::color(self.world, nuke.player);
             let step = (self.world.tick - nuke.launched) as usize;
             let pixel = |p: (f32, f32)| self.game.pixel_of(Vec2::new(p.0, p.1));
-            let start = self.at(nuke.from);
+            // Warheads start where their missile split, in the air.
+            let start = if nuke.weapon == Weapon::Warhead { pixel(nuke.path[0]) } else { self.at(nuke.from) };
             let point =
                 |i: usize| if i == 0 { start } else { pixel(nuke.path[(i - 1).min(nuke.path.len() - 1)]) };
             let at = point(step).lerp(point(step + 1), partial);
@@ -515,7 +516,7 @@ impl Map<'_> {
     fn ghost(&mut self) {
         let (Some(tool), Some(hover)) = (self.game.tool, self.game.hover()) else { return };
         let new = self.game.held.contains(&winit::keyboard::KeyCode::KeyH);
-        let placed = tool.place(self.world, hover, new);
+        let placed = tool.place(self.game, hover, new);
         let (site, ok) = placed.as_ref().map_or((hover, false), |p| (p.1, true));
         let upgrade = matches!(placed, Ok((sim::Order::Upgrade { .. }, _)));
         let (at, s) = (self.at(site), self.s);

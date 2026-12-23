@@ -132,7 +132,15 @@ impl App {
         let Some(gpu) = &mut self.gpu else { return };
         let frame = match gpu.surface.get_current_texture() {
             Frame::Success(frame) => frame,
-            Frame::Timeout | Frame::Occluded => return std::thread::sleep(Duration::from_millis(50)),
+            Frame::Timeout | Frame::Occluded => {
+                // Nobody draws the changes while the window is hidden; keep each once.
+                let world = &mut self.game.world;
+                if world.changed.len() > world.tiles.len() {
+                    world.changed.sort_unstable();
+                    world.changed.dedup();
+                }
+                return std::thread::sleep(Duration::from_millis(50));
+            }
             Frame::Suboptimal(frame) => {
                 drop(frame);
                 return gpu.surface.configure(&gpu.canvas.device, &gpu.config);

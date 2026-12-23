@@ -84,14 +84,16 @@ impl World {
         if target != tile::NOBODY {
             return self.touches(player, target);
         }
-        let mut seen = HashSet::from([at]);
+        let mut seen = vec![false; self.tiles.len()];
+        seen[at as usize] = true;
         let mut open = vec![at];
         while let Some(t) = open.pop() {
             for n in self.neighbors(t) {
                 if self.owner(n) == player {
                     return true;
                 }
-                if self.free(n) && self.manhattan(n, at) <= 200 && seen.insert(n) {
+                if !seen[n as usize] && self.free(n) && self.manhattan(n, at) <= 200 {
+                    seen[n as usize] = true;
                     open.push(n);
                 }
             }
@@ -222,7 +224,7 @@ impl World {
 
     /// What about a fight is the same for every tile this tick: multipliers for the attacker's
     /// losses, for the losses by the defender's density, and for the time.
-    fn fight(&self, player: u32, target: u32) -> (f64, f64, f64) {
+    pub(crate) fn fight(&self, player: u32, target: u32) -> (f64, f64, f64) {
         let (p, t) = (&self.players[player as usize], &self.players[target as usize]);
         let easy = if t.role == Role::Tribe && p.role != Role::Tribe { 0.7 } else { 1.0 };
         let (hurt, haste) = if self.tick < t.traitor_until { (0.5, 0.8) } else { (1.0, 1.0) };
@@ -285,6 +287,8 @@ impl World {
     }
 
     /// Hands over land that enemies have closed in, player by player.
+    // shortcut: like OpenFront, skips players whose own land is unchanged, even if those around
+    // them changed. Check them all if closed-in players linger.
     pub(crate) fn annex_enclosed(&mut self) {
         for player in 1..self.players.len() as u32 {
             let p = &self.players[player as usize];

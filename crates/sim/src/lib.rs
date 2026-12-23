@@ -8,6 +8,7 @@ mod combat;
 mod diplomacy;
 mod map;
 mod math;
+mod mind;
 mod navy;
 mod nukes;
 mod rail;
@@ -39,8 +40,9 @@ pub enum Role {
 }
 
 /// How strong nations are.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Difficulty {
+    #[default]
     Easy,
     Medium,
     Hard,
@@ -50,7 +52,7 @@ pub enum Difficulty {
 impl Difficulty {
     pub const ALL: [Self; 4] = [Self::Easy, Self::Medium, Self::Hard, Self::Impossible];
 
-    fn pick<T: Copy>(self, by_difficulty: [T; 4]) -> T {
+    pub(crate) fn pick<T: Copy>(self, by_difficulty: [T; 4]) -> T {
         by_difficulty[self as usize]
     }
 }
@@ -172,6 +174,8 @@ pub struct Player {
     pub troops: u64,
     pub tiles: u64,
     pub gold: u64,
+    /// How well a nation thinks. Easy ones follow simple habits, the others plan.
+    pub skill: Difficulty,
     /// Has had land, so can't start over.
     pub spawned: bool,
     /// Where they started.
@@ -196,8 +200,9 @@ pub struct Player {
     opinions: BTreeMap<u32, (f64, u32)>,
     /// The coordinates of the player's tiles, summed.
     sum: (u64, u64),
-    /// The map rows the player has ever held land in.
+    /// The map rows and columns the player has ever held land in.
     rows: Option<(u32, u32)>,
+    columns: Option<(u32, u32)>,
 }
 
 impl Player {
@@ -209,6 +214,11 @@ impl Player {
 
     pub fn alive(&self) -> bool {
         self.tiles > 0
+    }
+
+    /// Whether the last demolition is over, so that another can start.
+    pub fn can_demolish(&self, tick: u32) -> bool {
+        tick >= self.next_demolition
     }
 
     /// Gold per tick, before trade.
@@ -279,6 +289,7 @@ impl World {
     pub fn new(width: u32, height: u32, seed: u32, difficulty: Difficulty, roles: &[Role]) -> Self {
         let mut world = Self::on(width, map::generate(width, height, seed), roles);
         world.difficulty = difficulty;
+        world.players.iter_mut().for_each(|p| p.skill = difficulty);
         for (role, gap) in [(Role::Nation, 60), (Role::Tribe, 30)] {
             for player in 1..=roles.len() as u32 {
                 if world.players[player as usize].role == role {
@@ -407,7 +418,7 @@ impl World {
         let max = land + 250_000.0 * p.finished[Kind::City as usize] as f64;
         (max * match p.role {
             Role::Human => 1.0,
-            Role::Nation => self.difficulty.pick([0.5, 0.75, 1.0, 1.25]),
+            Role::Nation => self.difficulty.pick([0.5, 0.75, 1.0, 1.0]),
             Role::Tribe => 1.0 / 3.0,
         }) as u64
     }
@@ -420,7 +431,7 @@ impl World {
         let rate = rate
             * match p.role {
                 Role::Human => 1.0,
-                Role::Nation => self.difficulty.pick([0.9, 0.95, 1.0, 1.05]),
+                Role::Nation => self.difficulty.pick([0.9, 0.95, 1.0, 1.0]),
                 Role::Tribe => 0.5,
             };
         (troops + rate).min(max) as u64
@@ -539,23 +550,24 @@ impl World {
     fn edge(&self, player: u32) -> impl Iterator<Item = u32> {
         let w = self.width as usize;
         let last = self.tiles.len() - w - LANES;
-        let range = match self.players[player as usize].rows {
-            Some((top, bottom)) => (top as usize * w).max(w)..((bottom as usize + 1) * w).min(last),
-            None => 0..0,
-        };
-        let end = range.end;
-        range.step_by(LANES).flat_map(move |at| {
-            let mine = |from| owned(&self.tiles, from, player);
-            let mut edge = mine(at);
-            if edge != 0 {
-                edge &= !(mine(at - 1) & mine(at + 1) & mine(at - w) & mine(at + w));
-            }
-            std::iter::from_fn(move || {
-                let lane = (edge != 0).then(|| edge.trailing_zeros())?;
-                edge &= edge - 1;
-                Some(at as u32 + lane)
+        let p = &self.players[player as usize];
+        let (top, bottom) = p.rows.map_or((1, 0), |r| (r.0.max(1) as usize, r.1 as usize));
+        let (left, right) = p.columns.map_or((0, 0), |c| (c.0 as usize, c.1 as usize));
+        (top..=bottom).flat_map(move |y| {
+            let end = (y * w + right + 1).min(last);
+            (y * w + left..end).step_by(LANES).flat_map(move |at| {
+                let mine = |from| owned(&self.tiles, from, player);
+                let mut edge = mine(at);
+                if edge != 0 {
+                    edge &= !(mine(at - 1) & mine(at + 1) & mine(at - w) & mine(at + w));
+                }
+                std::iter::from_fn(move || {
+                    let lane = (edge != 0).then(|| edge.trailing_zeros())?;
+                    edge &= edge - 1;
+                    Some(at as u32 + lane)
+                })
+                .filter(move |&t| (t as usize) < end)
             })
-            .filter(move |&t| (t as usize) < end)
         })
     }
 
@@ -599,7 +611,7 @@ impl World {
         self.take(at, player);
         let troops = match self.players[player as usize].role {
             Role::Human => 25_000,
-            Role::Nation => self.difficulty.pick([12_500, 18_750, 25_000, 31_250]),
+            Role::Nation => self.difficulty.pick([12_500, 18_750, 25_000, 25_000]),
             Role::Tribe => 10_000,
         };
         let p = &mut self.players[player as usize];
@@ -629,8 +641,9 @@ impl World {
             // Whoever captures a building saves it from being torn down.
             self.buildings.iter_mut().filter(|b| b.at == at).for_each(|b| b.gone = None);
         }
-        if old & tile::NEAR_POST != 0 {
-            new = new & !tile::GUARDED | self.post_flags(at, player) & tile::GUARDED;
+        new &= !tile::GUARDED;
+        if player != tile::NOBODY && old & tile::NEAR_POST != 0 {
+            new |= self.post_flags(at, player) & tile::GUARDED;
         }
         self.tiles[at as usize] = new;
         self.changed.push(at);
@@ -642,7 +655,8 @@ impl World {
             p.tiles += 1;
             p.moved = true;
             p.sum = (p.sum.0 + x as u64, p.sum.1 + y as u64);
-            p.rows = p.rows.map_or(Some((y, y)), |(top, bottom)| Some((top.min(y), bottom.max(y))));
+            let grown = |span: Option<(u32, u32)>, v: u32| span.map_or((v, v), |(a, b)| (a.min(v), b.max(v)));
+            (p.rows, p.columns) = (Some(grown(p.rows, y)), Some(grown(p.columns, x)));
         }
         if loser != tile::NOBODY {
             let p = &mut self.players[loser as usize];

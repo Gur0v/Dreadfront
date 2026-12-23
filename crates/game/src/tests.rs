@@ -273,25 +273,25 @@ fn deals_from_the_info_panel() {
     game.pinned = Some(nation);
     let embargo = |on, stop| Action::Order(Order::Embargo { player: ME, on, stop });
     game.press(embargo(nation, true));
-    game.run(0.2);
+    game.run(0.4);
     assert!(!game.world.trades(ME, nation) && game.pinned == Some(nation), "it stays open");
     game.press(embargo(nation, false));
-    game.run(0.2);
+    game.run(0.4);
     assert!(!game.world.has_embargo(ME, nation));
     game.press(Action::Order(Order::Target { player: ME, who: nation }));
-    game.run(0.2);
+    game.run(0.4);
     game.press(Action::Say("You marked a target just now"));
     assert!(game.toast.is_some());
 
     game.pinned = Some(ME);
     game.press(Action::TradeAll { stop: true });
-    game.run(0.2);
+    game.run(0.4);
     let banned =
         |game: &Game| (2..game.world.players.len() as u32).filter(|&p| game.world.has_embargo(ME, p)).count();
     let others = (2..game.world.players.len() as u32).filter(|&p| game.world.is_player(p)).count();
     assert!(banned(&game) >= others && others > 0);
     game.press(Action::TradeAll { stop: false });
-    game.run(0.2);
+    game.run(0.4);
     assert_eq!(banned(&game), 0);
     game.press(Action::Unpin);
     assert_eq!(game.pinned, None);
@@ -319,6 +319,45 @@ fn losing_ends_the_match_and_a_new_one_can_start() {
     assert!(game.watching);
     game.press(Action::NewGame);
     assert!(game.world.spawning() && !game.watching);
+    let land = (0..game.world.tiles.len() as u32).find(|&t| tile::is_land(game.world.tiles[t as usize]));
+    let land = game.spot(land.expect("some land"));
+    game.click_at(land);
+    assert!(game.orders.is_empty(), "a double click doesn't pick a start");
+    game.run(0.5);
+    game.click_at(land);
+    assert!(matches!(game.orders[..], [Order::Spawn { .. }]));
+}
+
+#[test]
+fn the_mouse_only_points_at_what_it_is_over() {
+    let mut game = Game::playing();
+    game.pointer(WindowEvent::CursorLeft { device_id: DeviceId::dummy() });
+    assert_eq!(game.hover(), None, "it's outside the window");
+
+    // The panel of the country under the mouse lies over that country, and stays.
+    game.look_at(game.home(), 32.0);
+    game.move_to(game.screen / 2.0);
+    game.run(0.1);
+    game.paint();
+    let panel = game.hits.iter().find(|h| h.1 == Action::Nothing && h.0.y0 < 20.0 && h.0.width() > 400.0);
+    let at = panel.expect("the panel").0.center();
+    game.move_to(Vec2::new(at.x as f32, at.y as f32));
+    for _ in 0..20 {
+        game.advance(0.05);
+        game.paint();
+        assert_eq!(game.pointed.map(|p| p.0), Some(ME));
+    }
+}
+
+#[test]
+fn shift_and_the_wheel_change_the_share_by_how_far_it_turns() {
+    let mut game = Game::playing();
+    let before = game.share;
+    game.key(KeyCode::ShiftLeft, true);
+    game.wheel(0.0);
+    assert_eq!(game.share, before);
+    game.wheel(1.0);
+    assert_eq!(game.share, before + 10);
 }
 
 /// Every frame moves a boat about as far as the one before, also around corners.

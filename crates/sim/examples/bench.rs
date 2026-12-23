@@ -1,5 +1,5 @@
 //! Times a full match with only computer players: `cargo run --release -p sim --example bench`.
-//! Pass the minutes to play and the map's seed, 10 and 1 by default.
+//! Pass the minutes to play, the map's seed and the difficulty from 0 to 3; 10, 1 and 3 by default.
 use std::time::Instant;
 
 use sim::{Difficulty, Role, TICKS_PER_SECOND, World};
@@ -7,9 +7,10 @@ use sim::{Difficulty, Role, TICKS_PER_SECOND, World};
 fn main() {
     let number = |i, or| std::env::args().nth(i).map_or(or, |n| n.parse().expect("a whole number"));
     let (minutes, seed): (u32, u32) = (number(1, 10), number(2, 1));
+    let difficulty = Difficulty::ALL[number(3, 3) as usize];
     let roles: Vec<Role> = [vec![Role::Nation; 70], vec![Role::Tribe; 400]].concat();
     let start = Instant::now();
-    let mut world = World::new(2048, 1024, seed, Difficulty::Easy, &roles);
+    let mut world = World::new(2048, 1024, seed, difficulty, &roles);
     println!("start in {:?}: {} of {} tiles are land", start.elapsed(), world.land, world.tiles.len());
     let mut times = Vec::new();
     for tick in 1..=minutes * 60 * TICKS_PER_SECOND {
