@@ -1,0 +1,89 @@
+use super::*;
+
+#[test]
+fn boats_cross_the_sea_and_can_turn_back() {
+    let mut w = humans();
+    fill(&mut w, 1, 92..100, 55..65);
+    let away = Order::Boat { player: 1, to: at(170, 60), troops: 10_000 };
+    w.step(&[away]);
+    assert_eq!(w.boats.len(), 1);
+    run(&mut w, 10);
+    let boat = w.boats[0].id;
+    let there = w.boats[0].at();
+    w.step(&[Order::Recall { player: 1, boat }]);
+    assert!(w.boats[0].home && w.distance(w.boats[0].at(), there) <= 2);
+    run(&mut w, 30);
+    assert!(w.boats.is_empty());
+    assert!(w.tiles_of(1).all(|t| t % W < 100));
+
+    w.step(&[away]);
+    run(&mut w, 80);
+    assert!(w.boats.is_empty());
+    assert!(w.tiles_of(1).filter(|t| t % W >= 150).count() > 100, "the boat landed and attacked");
+}
+
+#[test]
+fn ports_trade_and_warships_steal() {
+    let mut w = cold_war();
+    let mut income = [0, 0];
+    for _ in 0..1000 {
+        w.step(&[]);
+        assert!(w.trade.iter().all(|t| w.ship_owner(t.id) == Some(t.player)));
+        for e in w.events.drain(..) {
+            if let Event::Income { player, gold, .. } = e {
+                income[player as usize - 1] += gold;
+            }
+        }
+    }
+    assert!(income[0] > 0 && income[0] == income[1], "both sides earn the same: {income:?}");
+
+    w.step(&[Order::Embargo { player: 1, on: 2, stop: true }]);
+    run(&mut w, 1);
+    assert!(w.trade.is_empty(), "an embargo stops ships at sea");
+    run(&mut w, 300);
+    assert!(w.trade.is_empty());
+
+    w.step(&[
+        Order::Warship { player: 1, at: at(125, 60) },
+        Order::Boat { player: 2, to: at(95, 30), troops: 5_000 },
+    ]);
+    let mut hunted = None;
+    for _ in 0..60 {
+        run(&mut w, 1);
+        hunted = hunted.or_else(|| w.ship_owner(w.warships.first()?.prey?));
+    }
+    assert_eq!(hunted, Some(2), "the warship goes after the other side's boat");
+    assert_eq!(w.ship_owner(w.warships[0].id), Some(1));
+    assert!(w.boats.is_empty() && w.tiles_of(2).all(|t| t % W >= 150), "the warship sank the boat");
+}
+
+#[test]
+fn a_damaged_warship_patrols_on_once_its_last_port_is_gone() {
+    let mut w = cold_war();
+    w.step(&[Order::Warship { player: 1, at: at(125, 60) }]);
+    w.warships[0].health = 100.0;
+    run(&mut w, 1);
+    assert!(w.warships[0].docking);
+    let ports: Vec<u32> =
+        w.buildings.iter().filter(|b| b.kind == Kind::Port && w.owner(b.at) == 1).map(|b| b.at).collect();
+    ports.into_iter().for_each(|p| w.take(p, 2));
+    run(&mut w, 1);
+    assert!(!w.warships[0].docking);
+}
+
+#[test]
+fn ships_find_the_way_the_slow_search_does() {
+    let mut w = World::new(512, 256, 3, Difficulty::Easy, &[]);
+    let ocean: Vec<u32> = (0..512 * 256).filter(|&t| w.tiles[t as usize] & tile::OCEAN != 0).collect();
+    for i in 0..60 {
+        let spot = |salt| ocean[map::hash(i, salt, 0) as usize % ocean.len()];
+        let (from, to) = (spot(1), spot(2));
+        let way = w.sea_way(from, to).expect("all ocean connects");
+        assert_eq!((way[0], way[way.len() - 1]), (to, from));
+        assert!(
+            way.windows(2).all(|s| w.distance(s[0], s[1]) <= 2 && w.tiles[s[0] as usize] & tile::OCEAN != 0)
+        );
+        let slow = units::Search::new(w.tiles.len()).run(from, |t| w.sea_steps(t), |t| t == to).unwrap();
+        assert!(way.len() * 10 <= slow.len() * 13 + 40, "{} steps, {} at best", way.len(), slow.len());
+    }
+}

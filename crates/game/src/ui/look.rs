@@ -1,10 +1,10 @@
 //! What each player looks like: name, colors, and where the name goes on the map.
-
-use crate::paint::{ALLIED, HOSTILE, MUTED, OURS, WHITE};
 use shaders::Paint;
 use sim::{Role, World};
 use spirv_std::glam::{Vec2, Vec3, vec3};
 use vello::peniko::Color;
+
+use crate::ui::paint::{ALLIED, HOSTILE, MUTED, OURS, WHITE};
 
 pub fn name(world: &World, player: u32, me: u32) -> String {
     const FIRST: [&str; 13] = [

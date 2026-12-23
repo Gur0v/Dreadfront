@@ -1,5 +1,4 @@
 //! Everything on the map itself: buildings, ships, trains, nukes, names and front lines.
-
 use std::f64::consts::{PI, TAU};
 
 use sim::{Kind, POST_RADIUS, RAIL_RADIUS, Role, Weapon, World, arc, sam_range};
@@ -8,9 +7,9 @@ use vello::kurbo::{BezPath, Circle, Point, Rect, Shape};
 use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
-use crate::hud::kind_icon;
-use crate::look;
-use crate::paint::{
+use crate::ui::hud::kind_icon;
+use crate::ui::look;
+use crate::ui::paint::{
     ALLIED, BLACK, CENTER, GOLD, HOSTILE, INK, Icon, MUTED, OURS, PANEL, Painter, WARNING, WHITE, rgb, short,
     troops,
 };
@@ -556,7 +555,7 @@ impl Map<'_> {
             self.p.fill(paint.with_alpha(0.08), &ring);
             self.p.stroke(2.0 * s, paint.with_alpha(0.8), &ring);
         }
-        let icon = crate::hud::tool_icon(tool);
+        let icon = crate::ui::hud::tool_icon(tool);
         if let Tool::Build(kind) = tool {
             let (sides, scale) = shape(kind);
             let badge = badge(at, 18.0 * s * scale, sides);

@@ -1,0 +1,40 @@
+use super::*;
+
+#[test]
+fn nukes_scorch_and_sams_stop_them() {
+    let mut w = cold_war();
+    w.players[2].troops = w.max_troops(2);
+    let (tiles, troops) = (w.players[2].tiles, w.players[2].troops);
+    let atom = Order::Nuke { player: 1, weapon: Weapon::Atom, at: at(200, 60), flip: false };
+    w.step(&[atom, atom]);
+    assert_eq!(w.nukes.len(), 1, "one tube fires once until it reloads");
+    run(&mut w, 60);
+    assert!(w.nukes.is_empty());
+    let lost = tiles - w.players[2].tiles;
+    assert!((500..2200).contains(&lost), "{lost} tiles lost");
+    assert_eq!(w.fallout, lost);
+    assert!(w.players[2].troops < troops);
+
+    w.build(2, Kind::Sam, at(220, 60));
+    run(&mut w, 310);
+    let tiles = w.players[2].tiles;
+    w.step(&[Order::Nuke { player: 1, weapon: Weapon::Hydrogen, at: at(200, 60), flip: false }]);
+    run(&mut w, 60);
+    assert!(w.nukes.is_empty() && w.players[2].tiles == tiles, "shot down");
+    assert!(w.events.iter().any(|e| matches!(e, Event::Intercepted { .. })));
+
+    // Fallout goes once someone takes the land.
+    let crater = w.tiles.iter().position(|t| t & tile::FALLOUT != 0).unwrap();
+    let before = w.fallout;
+    w.take(crater as u32, 2);
+    assert_eq!(w.fallout, before - 1);
+}
+
+#[test]
+fn mirvs_split() {
+    let mut w = cold_war();
+    w.step(&[Order::Nuke { player: 1, weapon: Weapon::Mirv, at: at(200, 60), flip: false }]);
+    run(&mut w, 100);
+    assert!(w.players[2].tiles < 8_000, "{} tiles left", w.players[2].tiles);
+    assert!(w.weapon_price(Weapon::Mirv) == 40_000_000);
+}

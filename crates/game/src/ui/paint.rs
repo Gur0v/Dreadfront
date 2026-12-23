@@ -1,5 +1,4 @@
 //! Drawing shapes, text and icons, and remembering what can be clicked.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -183,10 +182,10 @@ impl Default for Text {
         let options = CollectionOptions { system_fonts: false, ..Default::default() };
         let mut collection = Collection::new(options);
         for (family, file) in [
-            ("Sans", &include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf")[..]),
-            ("Sans", &include_bytes!("../../../assets/fonts/IBMPlexSans-Medium.ttf")[..]),
-            ("Mono", &include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf")[..]),
-            ("Mono", &include_bytes!("../../../assets/fonts/IBMPlexMono-Medium.ttf")[..]),
+            ("Sans", &include_bytes!("../../../../assets/fonts/IBMPlexSans-Regular.ttf")[..]),
+            ("Sans", &include_bytes!("../../../../assets/fonts/IBMPlexSans-Medium.ttf")[..]),
+            ("Mono", &include_bytes!("../../../../assets/fonts/IBMPlexMono-Regular.ttf")[..]),
+            ("Mono", &include_bytes!("../../../../assets/fonts/IBMPlexMono-Medium.ttf")[..]),
         ] {
             let name = FontInfoOverride { family_name: Some(family), ..Default::default() };
             collection.register_fonts(Blob::new(Arc::new(file)), Some(name));
@@ -371,7 +370,7 @@ impl Painter {
     pub fn tag(&mut self, text: &str, size: f64, at: impl Into<Point>, color: Color, s: f64) {
         let (at, wide) = (at.into(), self.width(text, size) + 12.0 * s);
         let area = Rect::from_center_size(at, (wide, size + 8.0 * s));
-        self.fill(PANEL.with_alpha(0.92), &RoundedRect::from_rect(area, crate::hud::RADIUS * s));
+        self.fill(PANEL.with_alpha(0.92), &RoundedRect::from_rect(area, crate::ui::hud::RADIUS * s));
         self.strong(text, size, at, CENTER, color);
     }
 

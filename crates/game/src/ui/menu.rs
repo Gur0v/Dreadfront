@@ -1,5 +1,4 @@
 //! The round menu on the right mouse button. Entries keep their places, so hands learn them.
-
 use std::f64::consts::{PI, TAU};
 
 use sim::Order;
@@ -8,8 +7,8 @@ use vello::kurbo::{Circle, Point, Shape};
 use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
-use crate::hud::tool_icon;
-use crate::paint::{
+use crate::ui::hud::tool_icon;
+use crate::ui::paint::{
     ALLIED, GOLD, HOSTILE, INK, Icon, LEFT, MUTED, PANEL, Painter, RAISED, RIGHT, WARNING, rgb, short,
 };
 
@@ -216,7 +215,7 @@ impl Menu {
         let fits = below + 40.0 * s <= game.screen.y as f64;
         let top = if fits { below } else { self.at.y - (PLATE + 40.0) * s };
         let tip = vello::kurbo::Rect::from_origin_size((self.at.x - wide / 2.0, top), (wide, 32.0 * s));
-        painter.panel(tip, crate::hud::RADIUS, s);
+        painter.panel(tip, crate::ui::hud::RADIUS, s);
         let ink = if named.does.is_some() { INK } else { MUTED };
         painter.strong(&named.name, 14.0 * s, (tip.x0 + 12.0 * s, top + 16.0 * s), LEFT, ink);
         if let Some(price) = price {
