@@ -14,10 +14,10 @@ const PAN: f32 = 1250.0;
 const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=20.0;
 
 impl Game {
-    /// Shows the whole map, between the panels at the top and the bottom.
+    /// Shows the whole map in the middle of the room above the title. Its frame is 8 pixels wide.
     pub(super) fn fit(&mut self) {
         let s = self.panel_scale() as f32;
-        let (top, bottom) = (96.0 * s, (crate::ui::hud::TITLE as f32 + 24.0) * s);
+        let (top, bottom) = (56.0 * s, (crate::ui::hud::TITLE as f32 + 64.0) * s);
         let room = self.screen - Vec2::new(48.0 * s, top + bottom);
         self.zoom = (room / self.size()).min_element().clamp(*ZOOM.start(), *ZOOM.end());
         self.center = self.size() / 2.0 + Vec2::new(0.0, (bottom - top) / 2.0 / self.zoom);

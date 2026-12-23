@@ -73,6 +73,7 @@ pub enum Icon {
     Atom,
     Hydrogen,
     Mirv,
+    Missile,
     Swords,
     Boat,
     Info,
@@ -124,6 +125,9 @@ impl Icon {
             }
             Self::Mirv => {
                 "M-.452 -.957L.452 -.957L.452 -.696L-.452 -.696ZM-.487 -.565L.487 -.565L.696 -.261L-.696 -.261ZM0 -.087L.2 .139L.078 .922L-.078 .922L-.2 .139ZM-.336 -.168L-.26 .125L-.724 .767L-.863 .696L-.616 -.057ZM.336 -.168L.616 -.057L.863 .696L.724 .767L.26 .125Z"
+            }
+            Self::Missile => {
+                "M-.6 -.96L.6 -.96L.6 -.75L.3 -.53L-.3 -.53L-.6 -.75ZM-.25 -.4L.25 -.4L.25 .45L0 .98L-.25 .45Z"
             }
             Self::Swords => {
                 "M.601 -.798L.847 -.847L.798 -.601L-.346 .542L-.137 .752L-.309 .924L-.518 .715L-.776 .973L-.973 .776L-.715 .518L-.924 .309L-.752 .137L-.542 .346ZM-.798 -.601L-.847 -.847L-.601 -.798L-.097 -.294L-.294 -.097ZM.1 .297L.297 .1L.542 .346L.752 .137L.924 .309L.715 .518L.973 .776L.776 .973L.518 .715L.309 .924L.137 .752L.346 .542Z"
@@ -413,7 +417,7 @@ impl Painter {
 mod tests {
     use super::*;
 
-    const ICONS: [Icon; 25] = [
+    const ICONS: [Icon; 26] = [
         Icon::City,
         Icon::Factory,
         Icon::Port,
@@ -424,6 +428,7 @@ mod tests {
         Icon::Atom,
         Icon::Hydrogen,
         Icon::Mirv,
+        Icon::Missile,
         Icon::Swords,
         Icon::Boat,
         Icon::Info,

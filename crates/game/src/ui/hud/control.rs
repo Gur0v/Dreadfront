@@ -126,10 +126,8 @@ impl Hud<'_> {
                 self.text(&price, 11.0, bx + 22.0, by + 43.0, CENTER, ink);
             }
             if owned > 0 {
-                let owned = owned.to_string();
-                let wide = self.p.width(&owned, 11.0) + 6.0;
-                self.block(bx + size - wide - 2.0, by + 2.0, wide, 14.0, OURS_AREA);
-                self.strong(&owned, 11.0, bx + size - wide / 2.0 - 2.0, by + 9.0, CENTER, INK);
+                let ink = if picked { PANEL } else { INK };
+                self.strong(&owned.to_string(), 11.0, bx + size - 5.0, by + 9.0, RIGHT, ink);
             }
         }
         (y, hovered)

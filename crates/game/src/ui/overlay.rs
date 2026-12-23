@@ -341,6 +341,19 @@ impl Map<'_> {
         }
     }
 
+    /// Something that flies `way`: from afar only a dot.
+    fn missile(&mut self, icon: Icon, at: Point, size: f64, way: vello::kurbo::Vec2, color: Color) {
+        if size < 5.0 * self.s {
+            self.p.disc(BLACK, at, size * 0.75);
+            self.p.disc(color, at, size * 0.55);
+        } else if self.visible(at, size) {
+            // The icons point down.
+            let turn = way.atan2() - std::f64::consts::FRAC_PI_2;
+            let rim = (size * 0.12).max(self.s);
+            self.p.turned(icon, at, size, turn, color, Some((rim, BLACK.with_alpha(0.85))));
+        }
+    }
+
     fn nukes(&mut self) {
         let partial = self.game.partial();
         for nuke in &self.world.nukes {
@@ -367,16 +380,8 @@ impl Map<'_> {
                 Weapon::Warhead => (Icon::Atom, 1.0, 3.0),
             };
             let size = (tiles * self.zoom).max(least * self.s);
-            if size < 5.0 * self.s {
-                self.p.disc(BLACK, at, size * 0.75);
-                self.p.disc(color, at, size * 0.55);
-            } else if self.visible(at, size) {
-                // The icons point down. This one points where it flies.
-                let (now, next) = (point(step + 1) - point(step), point(step + 2) - point(step + 1));
-                let turn = now.lerp(next, partial).atan2() - std::f64::consts::FRAC_PI_2;
-                let rim = (size * 0.12).max(self.s);
-                self.p.turned(icon, at, size, turn, color, Some((rim, BLACK.with_alpha(0.85))));
-            }
+            let (now, next) = (point(step + 1) - point(step), point(step + 2) - point(step + 1));
+            self.missile(icon, at, size, now.lerp(next, partial), color);
             if nuke.weapon == Weapon::Warhead || nuke.weapon == Weapon::Mirv {
                 continue;
             }
@@ -399,7 +404,7 @@ impl Map<'_> {
                 WHITE.with_alpha(0.5),
                 &vello::kurbo::Line::new(from, at),
             );
-            self.p.disc(WHITE, at, (1.5 * self.zoom).max(2.0 * self.s));
+            self.missile(Icon::Missile, at, (1.5 * self.zoom).max(3.0 * self.s), at - from, WHITE);
         }
     }
 
