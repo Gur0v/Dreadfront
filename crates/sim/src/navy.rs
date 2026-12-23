@@ -73,6 +73,18 @@ pub struct Warship {
 }
 
 impl Warship {
+    fn follow(&mut self, tiles: usize) {
+        for _ in 0..tiles {
+            self.at = self.path.pop().unwrap_or(self.at);
+        }
+    }
+
+    /// Counts a kill towards the next stripe.
+    fn credit(&mut self, worth: u32) {
+        self.kills += worth;
+        self.stripes = (self.kills / STRIPE).min(3);
+    }
+
     pub fn max_health(&self) -> f64 {
         WARSHIP_HEALTH * (1.0 + 0.2 * self.stripes as f64)
     }
@@ -388,7 +400,7 @@ impl World {
     }
 
     pub(crate) fn order_warship(&mut self, player: u32, ship: u32, at: u32) {
-        if !self.tiles.get(at as usize).is_some_and(|t| t & tile::OCEAN != 0) {
+        if self.tiles.get(at as usize).is_none_or(|t| t & tile::OCEAN == 0) {
             return;
         }
         let ordered = self.tick + 5 * TICKS_PER_SECOND;
@@ -485,7 +497,7 @@ impl World {
                 if self.tick.is_multiple_of(5) || ship.path.is_empty() {
                     ship.path = self.heading(ship.at, at);
                 }
-                self.follow(ship, 2);
+                ship.follow(2);
                 return;
             }
         }
@@ -500,13 +512,7 @@ impl World {
                 ship.path = self.heading(ship.at, goal);
             }
         }
-        self.follow(ship, 1);
-    }
-
-    fn follow(&self, ship: &mut Warship, tiles: usize) {
-        for _ in 0..tiles {
-            ship.at = ship.path.pop().unwrap_or(ship.at);
-        }
+        ship.follow(1);
     }
 
     fn patrol_point(&self, ship: &Warship) -> Option<u32> {
@@ -541,13 +547,7 @@ impl World {
         let t = &mut self.trade[i];
         (t.player, t.to, t.captured) = (ship.player, port, true);
         (t.path, t.step) = (way.into(), 0);
-        self.credit(ship, 2);
-    }
-
-    /// Counts a kill towards the ship's next stripe.
-    fn credit(&self, ship: &mut Warship, worth: u32) {
-        ship.kills += worth;
-        ship.stripes = (ship.kills / STRIPE).min(3);
+        ship.credit(2);
     }
 
     fn land_shells(&mut self) {
@@ -571,7 +571,7 @@ impl World {
             }
             if let Some(i) = self.warships.iter().position(|w| w.id == s.by) {
                 let mut ship = self.warships.remove(i);
-                self.credit(&mut ship, worth);
+                ship.credit(worth);
                 self.warships.insert(i, ship);
             }
             false

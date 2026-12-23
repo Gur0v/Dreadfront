@@ -8,6 +8,7 @@ use crate::{Event, Kind, Role, World};
 const LANES: usize = 16;
 
 /// Which of the tiles from here on are the player's, one bit for each.
+#[expect(clippy::inline_always, reason = "each call is a few instructions, in the hottest loop")]
 #[inline(always)]
 fn owned(tiles: &[u32], from: usize, player: u32) -> u32 {
     let tiles: &[u32; LANES] = tiles[from..].first_chunk().expect("inside the map");

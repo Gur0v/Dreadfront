@@ -110,7 +110,7 @@ fn enclosed_land_is_annexed() {
 
 const ANNEX_WAIT: u32 = 21;
 
-/// Fights and growth go as fast as measured in OpenFront: (tick, tiles, attacking, at home).
+/// Fights and growth go as fast as measured in `OpenFront`: (tick, tiles, attacking, at home).
 #[test]
 fn pace() {
     let field = |size: u32, roles: &[Role]| {

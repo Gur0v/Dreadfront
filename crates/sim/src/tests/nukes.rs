@@ -36,5 +36,5 @@ fn mirvs_split() {
     w.step(&[Order::Nuke { player: 1, weapon: Weapon::Mirv, at: at(200, 60), flip: false }]);
     run(&mut w, 100);
     assert!(w.players[2].tiles < 8_000, "{} tiles left", w.players[2].tiles);
-    assert!(w.weapon_price(Weapon::Mirv) == 40_000_000);
+    assert_eq!(w.weapon_price(Weapon::Mirv), 40_000_000);
 }

@@ -86,10 +86,10 @@ pub fn paints(world: &World, me: u32) -> Vec<Paint> {
             let plain = |c: Color| vec3(c.components[0], c.components[1], c.components[2]);
             // The same meanings as in the panels.
             let (tint, much, relation) = match () {
-                _ if p == me => (WHITE, 0.85, OURS),
-                _ if ally => (ALLIED, 0.7, ALLIED),
-                _ if !world.trades(p, me) => (HOSTILE, 0.7, HOSTILE),
-                _ => (MUTED, 0.0, MUTED),
+                () if p == me => (WHITE, 0.85, OURS),
+                () if ally => (ALLIED, 0.7, ALLIED),
+                () if !world.trades(p, me) => (HOSTILE, 0.7, HOSTILE),
+                () => (MUTED, 0.0, MUTED),
             };
             let (border, relation) = (border.lerp(plain(tint), much), plain(relation));
             Paint { fill: fill.extend(1.0), border: border.extend(1.0), relation: relation.extend(1.0) }

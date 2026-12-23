@@ -38,6 +38,7 @@ pub fn sigmoid(x: f64) -> f64 {
 mod tests {
     use super::*;
 
+    #[expect(clippy::disallowed_methods, reason = "compares with the standard library's")]
     #[test]
     fn close_to_the_standard_library() {
         for i in 1..2000 {

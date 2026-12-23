@@ -1,0 +1,20 @@
+# Every machine has to compute the same match, but these round or answer differently on each.
+allow-unwrap-in-tests = true
+disallowed-methods = [
+    { path = "f64::powf", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f64::powi", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f64::exp", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f64::ln", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f64::sin", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f64::cos", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f64::tan", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f32::powf", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f32::powi", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f32::exp", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f32::ln", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f32::sin", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f32::cos", reason = "rounds differently on each machine; see math.rs" },
+    { path = "f32::tan", reason = "rounds differently on each machine; see math.rs" },
+    { path = "std::time::Instant::now", reason = "the rules know no clock, only ticks" },
+    { path = "std::time::SystemTime::now", reason = "the rules know no clock, only ticks" },
+]

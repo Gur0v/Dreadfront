@@ -251,7 +251,7 @@ impl World {
 
     /// Whether the order can name this player.
     pub fn is_player(&self, player: u32) -> bool {
-        player != tile::NOBODY && self.players.get(player as usize).is_some_and(|p| p.alive())
+        player != tile::NOBODY && self.players.get(player as usize).is_some_and(super::player::Player::alive)
     }
 
     /// The tiles around the corner above and left of `at`.

@@ -24,7 +24,7 @@ fn draws_the_game() {
             [pixels[i], pixels[i + 1], pixels[i + 2]]
         };
         let mut seen: Vec<_> = (0..90).flat_map(|y| (0..160).map(move |x| at(x * 10, y * 10))).collect();
-        seen.sort();
+        seen.sort_unstable();
         seen.dedup();
         assert!(seen.len() > 100, "{name}: only {} colors", seen.len());
         at(800, 888)

@@ -51,6 +51,13 @@ pub struct Menu {
     scale: f64,
 }
 
+/// Where an entry is on the menu.
+#[derive(Clone, Copy, PartialEq)]
+enum Spot {
+    Core,
+    Ring(usize),
+}
+
 impl Menu {
     pub fn new(at: Point, tile: u32, screen: Vec2, scale: f64) -> Self {
         let room = (PLATE + 8.0) * scale;
@@ -144,23 +151,23 @@ impl Menu {
         ]
     }
 
-    /// The entry at a point: none for the middle, or its place in the ring.
-    fn pick(&self, at: Point, count: usize) -> Option<Option<usize>> {
+    /// The entry at a point.
+    fn pick(&self, at: Point, count: usize) -> Option<Spot> {
         let away = (at - self.at) / self.scale;
         if away.hypot() < INNER {
-            return Some(None);
+            return Some(Spot::Core);
         }
         let turn = (away.x.atan2(-away.y) + TAU + PI / count as f64) % TAU;
         let i = (turn / TAU * count as f64) as usize;
-        (INNER..=PLATE).contains(&away.hypot()).then_some(Some(i.min(count - 1)))
+        (INNER..=PLATE).contains(&away.hypot()).then_some(Spot::Ring(i.min(count - 1)))
     }
 
     /// What a click at the mouse does. Nothing closes the menu.
     pub fn click(&self, game: &Game) -> Option<Do> {
         let mut ring = self.ring(game);
         let entry = match self.pick(game.mouse_point(), ring.len())? {
-            None => self.core(game),
-            Some(i) => ring.swap_remove(i),
+            Spot::Core => self.core(game),
+            Spot::Ring(i) => ring.swap_remove(i),
         };
         Some(entry.does.unwrap_or(Do::Ignore))
     }
@@ -178,18 +185,18 @@ impl Menu {
         let plate = vello::kurbo::Rect::from_center_size(self.at, (2.0 * PLATE * s, 2.0 * PLATE * s));
         painter.panel(plate, PLATE, s);
         for (i, entry) in ring.iter().enumerate() {
-            let hover = picked == Some(Some(i));
+            let hover = picked == Some(Spot::Ring(i));
             let middle = i as f64 * step - PI / 2.0;
             let start = middle - step / 2.0 + 0.015;
             let slice = Circle::new(self.at, OUTER * s).segment(INNER * s, start, step - 0.03);
             painter.fill(paint(entry, hover), &slice.to_path(0.1));
-            let r = (INNER + OUTER) / 2.0 * s;
+            let r = f64::midpoint(INNER, OUTER) * s;
             let at = self.at + vello::kurbo::Vec2::new(middle.cos(), middle.sin()) * r;
             let ink = if entry.does.is_some() { entry.color } else { INK.with_alpha(0.25) };
             painter.icon(entry.icon, at, 14.0 * s, ink);
         }
         let core = self.core(game);
-        let hover = picked == Some(None);
+        let hover = picked == Some(Spot::Core);
         // Attacking is what the menu is mostly for.
         let main = core.does.is_some() && self.page == Page::Main;
         let (color, ink) = match core.does {
@@ -201,8 +208,8 @@ impl Menu {
         painter.icon(core.icon, self.at, 15.0 * s, ink);
 
         let named = match picked {
-            Some(Some(i)) => &ring[i],
-            Some(None) => &core,
+            Some(Spot::Ring(i)) => &ring[i],
+            Some(Spot::Core) => &core,
             None => return,
         };
         // Next to the menu, where it hides none of it.

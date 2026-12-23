@@ -51,8 +51,7 @@ struct War {
 fn value(kind: Kind) -> f64 {
     match kind {
         Kind::City => 250_000.0,
-        Kind::Port | Kind::Factory => 150_000.0,
-        Kind::Silo | Kind::Sam => 150_000.0,
+        Kind::Port | Kind::Factory | Kind::Silo | Kind::Sam => 150_000.0,
         Kind::Post => 10_000.0,
     }
 }

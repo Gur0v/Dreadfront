@@ -13,63 +13,63 @@ pub enum Tool {
 
 impl Tool {
     /// In the order of the buttons and their number keys.
-    pub const ALL: [Tool; 10] = [
-        Tool::Build(Kind::City),
-        Tool::Build(Kind::Factory),
-        Tool::Build(Kind::Port),
-        Tool::Build(Kind::Post),
-        Tool::Build(Kind::Silo),
-        Tool::Build(Kind::Sam),
-        Tool::Warship,
-        Tool::Nuke(Weapon::Atom),
-        Tool::Nuke(Weapon::Hydrogen),
-        Tool::Nuke(Weapon::Mirv),
+    pub const ALL: [Self; 10] = [
+        Self::Build(Kind::City),
+        Self::Build(Kind::Factory),
+        Self::Build(Kind::Port),
+        Self::Build(Kind::Post),
+        Self::Build(Kind::Silo),
+        Self::Build(Kind::Sam),
+        Self::Warship,
+        Self::Nuke(Weapon::Atom),
+        Self::Nuke(Weapon::Hydrogen),
+        Self::Nuke(Weapon::Mirv),
     ];
 
     pub fn name(self) -> &'static str {
         match self {
-            Tool::Build(Kind::City) => "City",
-            Tool::Build(Kind::Factory) => "Factory",
-            Tool::Build(Kind::Port) => "Port",
-            Tool::Build(Kind::Post) => "Defence post",
-            Tool::Build(Kind::Silo) => "Missile silo",
-            Tool::Build(Kind::Sam) => "SAM launcher",
-            Tool::Warship => "Warship",
-            Tool::Nuke(Weapon::Atom) => "Atom bomb",
-            Tool::Nuke(Weapon::Hydrogen) => "Hydrogen bomb",
-            Tool::Nuke(_) => "MIRV",
+            Self::Build(Kind::City) => "City",
+            Self::Build(Kind::Factory) => "Factory",
+            Self::Build(Kind::Port) => "Port",
+            Self::Build(Kind::Post) => "Defence post",
+            Self::Build(Kind::Silo) => "Missile silo",
+            Self::Build(Kind::Sam) => "SAM launcher",
+            Self::Warship => "Warship",
+            Self::Nuke(Weapon::Atom) => "Atom bomb",
+            Self::Nuke(Weapon::Hydrogen) => "Hydrogen bomb",
+            Self::Nuke(_) => "MIRV",
         }
     }
 
     pub fn about(self) -> &'static str {
         match self {
-            Tool::Build(Kind::City) => "Room for 25K more troops",
-            Tool::Build(Kind::Factory) => "Lays rails and sends trains that earn gold",
-            Tool::Build(Kind::Port) => "Sends trade ships that earn gold",
-            Tool::Build(Kind::Post) => "Makes land around it hard to take",
-            Tool::Build(Kind::Silo) => "Launches nukes",
-            Tool::Build(Kind::Sam) => "Shoots down nukes in range",
-            Tool::Warship => "Sinks boats and captures trade ships",
-            Tool::Nuke(Weapon::Atom) => "Small blast",
-            Tool::Nuke(Weapon::Hydrogen) => "Huge blast",
-            Tool::Nuke(_) => "Splits over one player's land",
+            Self::Build(Kind::City) => "Room for 25K more troops",
+            Self::Build(Kind::Factory) => "Lays rails and sends trains that earn gold",
+            Self::Build(Kind::Port) => "Sends trade ships that earn gold",
+            Self::Build(Kind::Post) => "Makes land around it hard to take",
+            Self::Build(Kind::Silo) => "Launches nukes",
+            Self::Build(Kind::Sam) => "Shoots down nukes in range",
+            Self::Warship => "Sinks boats and captures trade ships",
+            Self::Nuke(Weapon::Atom) => "Small blast",
+            Self::Nuke(Weapon::Hydrogen) => "Huge blast",
+            Self::Nuke(_) => "Splits over one player's land",
         }
     }
 
     pub fn price(self, world: &World) -> u64 {
         match self {
-            Tool::Build(kind) => world.price(ME, kind),
-            Tool::Warship => world.warship_price(ME),
-            Tool::Nuke(weapon) => world.weapon_price(weapon),
+            Self::Build(kind) => world.price(ME, kind),
+            Self::Warship => world.warship_price(ME),
+            Self::Nuke(weapon) => world.weapon_price(weapon),
         }
     }
 
     /// What has to be built before this can be used.
     pub fn needs(self) -> Option<Kind> {
         match self {
-            Tool::Build(_) => None,
-            Tool::Warship => Some(Kind::Port),
-            Tool::Nuke(_) => Some(Kind::Silo),
+            Self::Build(_) => None,
+            Self::Warship => Some(Kind::Port),
+            Self::Nuke(_) => Some(Kind::Silo),
         }
     }
 
@@ -78,7 +78,7 @@ impl Tool {
     pub fn place(self, game: &Game, at: u32, new: bool) -> Result<(Order, u32), &'static str> {
         let world = &game.world;
         match self {
-            Tool::Build(kind) => {
+            Self::Build(kind) => {
                 let mine = world.buildings.iter().filter(|b| b.kind == kind && world.owner(b.at) == ME);
                 let near = mine.filter(|b| kind != Kind::Post && world.distance(b.at, at) < 15 * 15);
                 if let Some(b) = near.min_by_key(|b| world.distance(b.at, at)).filter(|_| !new) {
@@ -88,8 +88,8 @@ impl Tool {
                 }
                 world.can_build(ME, kind, at).map(|site| (Order::Build { player: ME, kind, at: site }, site))
             }
-            Tool::Warship => world.can_buy_warship(ME, at).map(|_| (Order::Warship { player: ME, at }, at)),
-            Tool::Nuke(weapon) => world
+            Self::Warship => world.can_buy_warship(ME, at).map(|_| (Order::Warship { player: ME, at }, at)),
+            Self::Nuke(weapon) => world
                 .can_nuke(ME, weapon, at)
                 .map(|_| (Order::Nuke { player: ME, weapon, at, flip: game.flip }, at)),
         }

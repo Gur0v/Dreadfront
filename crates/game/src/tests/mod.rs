@@ -16,11 +16,11 @@ use crate::ui::paint::Painter;
 impl Game {
     fn move_to(&mut self, to: Vec2) {
         let position = PhysicalPosition::new(to.x as f64, to.y as f64);
-        self.pointer(WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position });
+        self.pointer(&WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position });
     }
 
     fn button(&mut self, button: MouseButton, state: ElementState) {
-        self.pointer(WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button });
+        self.pointer(&WindowEvent::MouseInput { device_id: DeviceId::dummy(), state, button });
     }
 
     fn click_at(&mut self, at: Vec2) {
@@ -30,7 +30,7 @@ impl Game {
     }
 
     fn wheel(&mut self, notches: f32) {
-        self.pointer(WindowEvent::MouseWheel {
+        self.pointer(&WindowEvent::MouseWheel {
             device_id: DeviceId::dummy(),
             delta: MouseScrollDelta::LineDelta(0.0, notches),
             phase: TouchPhase::Moved,

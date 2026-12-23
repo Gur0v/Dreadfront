@@ -93,7 +93,7 @@ impl Renderer {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
         device: &wgpu::Device,

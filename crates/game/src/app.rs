@@ -138,7 +138,7 @@ impl ApplicationHandler for App {
                     self.game.key(key, event.state.is_pressed());
                 }
             }
-            event => self.game.pointer(event),
+            event => self.game.pointer(&event),
         }
     }
 

@@ -68,8 +68,8 @@ impl Game {
         self.held.contains(&KeyCode::ShiftLeft) || self.held.contains(&KeyCode::ShiftRight)
     }
 
-    pub fn pointer(&mut self, event: WindowEvent) {
-        match event {
+    pub fn pointer(&mut self, event: &WindowEvent) {
+        match *event {
             WindowEvent::CursorMoved { position, .. } => {
                 let mouse = Vec2::new(position.x as f32, position.y as f32);
                 let step = mouse - self.mouse;

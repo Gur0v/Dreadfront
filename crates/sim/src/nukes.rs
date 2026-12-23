@@ -28,16 +28,16 @@ impl Weapon {
     /// How far everything is hit, and how far half of it is.
     pub const fn radii(self) -> (u32, u32) {
         match self {
-            Weapon::Atom => (12, 30),
-            Weapon::Hydrogen => (80, 100),
-            Weapon::Mirv => (0, 0),
-            Weapon::Warhead => (12, 18),
+            Self::Atom => (12, 30),
+            Self::Hydrogen => (80, 100),
+            Self::Mirv => (0, 0),
+            Self::Warhead => (12, 18),
         }
     }
 
     /// Allied tiles hit that end an alliance.
     pub const fn betrayal(self) -> u32 {
-        if matches!(self, Weapon::Hydrogen) { 1000 } else { 150 }
+        if matches!(self, Self::Hydrogen) { 1000 } else { 150 }
     }
 }
 

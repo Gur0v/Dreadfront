@@ -27,24 +27,24 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::City, Kind::Port, Kind::Factory, Kind::Post, Kind::Silo, Kind::Sam];
+    pub const ALL: [Self; 6] = [Self::City, Self::Port, Self::Factory, Self::Post, Self::Silo, Self::Sam];
 
-    pub fn of(tile: u32) -> Option<Kind> {
+    pub fn of(tile: u32) -> Option<Self> {
         Self::ALL.get((tile::building(tile) as usize).wrapping_sub(1)).copied()
     }
 
     /// Whether trains stop at it.
     pub(crate) fn is_station(self) -> bool {
-        matches!(self, Kind::City | Kind::Port | Kind::Factory)
+        matches!(self, Self::City | Self::Port | Self::Factory)
     }
 
     pub const fn build_ticks(self) -> u32 {
         TICKS_PER_SECOND
             * match self {
-                Kind::City | Kind::Factory => 2,
-                Kind::Port | Kind::Post => 5,
-                Kind::Silo => 10,
-                Kind::Sam => 30,
+                Self::City | Self::Factory => 2,
+                Self::Port | Self::Post => 5,
+                Self::Silo => 10,
+                Self::Sam => 30,
             }
     }
 }

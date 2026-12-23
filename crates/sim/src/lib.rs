@@ -2,6 +2,8 @@
 //! end up with the same world: no clocks, no randomness from outside, and only the float
 //! operations that round the same everywhere (see `math`).
 
+#![warn(clippy::iter_over_hash_type)]
+
 mod ai;
 mod chart;
 mod combat;

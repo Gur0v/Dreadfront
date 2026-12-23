@@ -159,7 +159,7 @@ fn losing_ends_the_match_and_a_new_one_can_start() {
 #[test]
 fn the_mouse_only_points_at_what_it_is_over() {
     let mut game = Game::playing();
-    game.pointer(WindowEvent::CursorLeft { device_id: DeviceId::dummy() });
+    game.pointer(&WindowEvent::CursorLeft { device_id: DeviceId::dummy() });
     assert_eq!(game.hover(), None, "it's outside the window");
 
     // The panel of the country under the mouse lies over that country, and stays.

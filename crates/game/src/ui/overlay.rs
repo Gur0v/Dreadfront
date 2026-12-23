@@ -246,8 +246,10 @@ impl Map<'_> {
             let ready = b.done <= self.world.tick;
             let color = if ready {
                 look::dark(self.world, owner)
+            } else if box_ == 0.0 {
+                MUTED
             } else {
-                if box_ == 0.0 { MUTED } else { rgb(0xc6c6c6) }
+                rgb(0xc6c6c6)
             }
             .with_alpha(fade);
             if box_ == 0.0 {

@@ -1,5 +1,6 @@
 //! Times a full match with only computer players: `cargo run --release -p sim --example bench`.
 //! Pass the minutes to play, the map's seed and the difficulty from 0 to 3; 10, 1 and 3 by default.
+#![expect(clippy::disallowed_methods, reason = "it measures time")]
 use std::time::Instant;
 
 use sim::{Difficulty, Role, TICKS_PER_SECOND, World};

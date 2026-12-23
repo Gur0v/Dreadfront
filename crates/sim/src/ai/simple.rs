@@ -14,6 +14,13 @@ struct Nerve {
     expansion: f64,
 }
 
+impl Nerve {
+    fn of(player: u32) -> Self {
+        let pick = |salt, least: u32| (least + map::hash(player, salt, 18) % 10) as f64 / 100.0;
+        Self { trigger: pick(1, 50), reserve: pick(2, 30), expansion: pick(3, 10) }
+    }
+}
+
 impl World {
     /// A computer player's orders for this tick.
     pub(crate) fn think(&self, player: u32) -> Vec<Order> {
@@ -35,20 +42,15 @@ impl World {
         let mut orders = Vec::new();
         if phase == 0 {
             if me.role == Role::Tribe {
-                self.tribe(player, &mut orders)
+                self.tribe(player, &mut orders);
             } else {
-                self.nation(player, &mut orders)
+                self.nation(player, &mut orders);
             }
         }
         if me.role == Role::Nation && phase.is_multiple_of(period / 3) {
             orders.extend(self.invest(player));
         }
         orders
-    }
-
-    fn nerve(&self, player: u32) -> Nerve {
-        let pick = |salt, least: u32| (least + map::hash(player, salt, 18) % 10) as f64 / 100.0;
-        Nerve { trigger: pick(1, 50), reserve: pick(2, 30), expansion: pick(3, 10) }
     }
 
     /// Troops above a share of the largest army.
@@ -77,7 +79,7 @@ impl World {
     }
 
     fn tribe(&self, player: u32, orders: &mut Vec<Order>) {
-        let (me, nerve) = (&self.players[player as usize], self.nerve(player));
+        let (me, nerve) = (&self.players[player as usize], Nerve::of(player));
         for r in self.requests.iter().filter(|r| r.to == player) {
             orders.push(Order::Ally { player, with: r.from });
         }
@@ -189,7 +191,7 @@ impl World {
     }
 
     fn pick_fight(&self, player: u32, rivals: &BTreeMap<u32, u32>) -> Option<(u32, u64)> {
-        let (me, nerve) = (&self.players[player as usize], self.nerve(player));
+        let (me, nerve) = (&self.players[player as usize], Nerve::of(player));
         if !me.attacked {
             return rivals.contains_key(&tile::NOBODY).then_some((tile::NOBODY, me.troops / 2));
         }
