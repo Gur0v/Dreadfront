@@ -11,20 +11,20 @@ Four crates, each using only the ones above it:
 
 ## A tick
 
-Ten times a second, `game` hands `World::step` the player's orders. The computer players add theirs, then the world
-moves on: troops grow, fronts advance, and ships, trains and nukes travel. `sim` never trusts an order. Whatever the
-rules don't allow is ignored, whoever sent it.
+Ten times a second, `game` hands `World::step` the player's orders and the computer players add theirs. Then troops
+grow, fronts advance, and ships, trains and nukes travel. `sim` checks every order, whoever sent it, and ignores the
+ones that break the rules.
 
-What happened comes back in two lists: `changed`, the tiles to upload again, and `events`, what the player should hear
+It reports back in two lists: `changed` has the tiles to upload again, and `events` has what the player should hear
 about.
 
 ## The same match everywhere
 
-The same map, orders and settings must give the same match on every machine. That makes every bug repeatable, lets
-`bench` prove that a cleanup changed nothing, and leaves the door open for multiplayer that only sends orders.
+The same map, orders and settings must give the same match on every machine. Bugs can then be repeated, `bench` can show
+that a cleanup changed nothing, and multiplayer could one day work by only sending orders.
 
-So `sim` has no clock and no outside randomness: dice are hashes of the player and the tick. Of the float functions it
-only uses those that round the same everywhere, and `math.rs` has its own `pow`, `exp` and `ln`. The lints in
+So `sim` has no clock and no outside randomness. Its dice are hashes of the player and the tick. It only uses float
+functions that round the same everywhere, and `math.rs` has its own `pow`, `exp` and `ln`. The lints in
 `crates/sim/clippy.toml` enforce this.
 
 ## Where things are
@@ -55,15 +55,15 @@ In `crates/game/src`:
 
 ## Drawing
 
-The map is one big buffer of tiles on the GPU, the same `u32`s the simulation uses. Only the ones that changed are
-uploaded, and the shader works out land, borders and shading for each pixel. [Vello](https://github.com/linebender/vello)
+The map is one big buffer of tiles on the GPU, the same `u32`s the simulation uses. The game only uploads the ones that
+changed, and the shader works out land, borders and shading for each pixel. [Vello](https://github.com/linebender/vello)
 draws everything else on top as vector shapes.
 
-Whatever can be clicked is noted while it's drawn, so what you see and what you hit can't disagree.
+Anything you can click gets noted down as it's drawn, so clicks always land on what you see.
 
 ## The AI
 
 Computer players see the same world as you and act only through orders. The planner scans its borders once per decision,
 then weighs each move by what it gains against what it costs. A harder nation looks at more kinds of moves and thinks
-more often: every 4.5 seconds on Medium, 2.5 on Hard, and half a second on Impossible. How
-each level judges is in the `Wits` tables in `planner.rs`.
+more often: every 4.5 seconds on Medium, 2.5 on Hard, and half a second on Impossible. The `Wits` tables in `planner.rs`
+set how each level judges.

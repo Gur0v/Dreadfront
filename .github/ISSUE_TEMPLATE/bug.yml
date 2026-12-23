@@ -1,0 +1,44 @@
+name: Bug
+description: Something is broken, looks wrong or crashes
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect instead? A picture helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen too?
+      placeholder: |
+        1. Start a match on Hard
+        2. Build a port
+        3. …
+  - type: input
+    id: system
+    attributes:
+      label: System and graphics card
+      placeholder: Arch Linux on Wayland, Radeon RX 6700
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `git rev-parse --short HEAD` prints in the project's folder.
+    validations:
+      required: true
+  - type: input
+    id: match
+    attributes:
+      label: Difficulty and match time
+      placeholder: Impossible, around 7:30
+  - type: textarea
+    id: log
+    attributes:
+      label: What did the terminal print?
+      description: This helps most with crashes. Start the game from a terminal to see it.
+      render: text

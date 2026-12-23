@@ -1,0 +1,23 @@
+name: Idea or balance
+description: Something to add, or something that feels unfair, too strong or too weak
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What bothers you, or what's missing?
+      description: If it's about balance, tell me the difficulty and roughly when in the match it happens.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you change?
+    validations:
+      required: true
+  - type: checkboxes
+    id: build
+    attributes:
+      label: Want to build it?
+      options:
+        - label: I'd like to build this myself if I get a yes

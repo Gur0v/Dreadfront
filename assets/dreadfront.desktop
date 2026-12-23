@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Dreadfront
-Comment=A real-time strategy game about swallowing the map
+Comment=Start as a dot. Take the whole map.
 Exec=dreadfront
 Icon=dreadfront
 Categories=Game;StrategyGame;

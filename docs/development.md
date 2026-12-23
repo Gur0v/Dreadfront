@@ -2,11 +2,11 @@
 
 ## Building
 
-`cargo run --release` builds and starts the game. rustup picks the toolchains: stable Rust for almost everything, and a
-pinned nightly for the shaders in `crates/shaders`.
+`cargo run --release` builds and starts the game. rustup picks the toolchains. That's stable Rust for almost everything,
+and a pinned nightly for the shaders in `crates/shaders`.
 
-When you update rust-gpu, update the nightly in `crates/shaders/rust-toolchain.toml` with it. Each release works with
-exactly one.
+Each rust-gpu release works with exactly one nightly. When you update rust-gpu, change the nightly in
+`crates/shaders/rust-toolchain.toml` too.
 
 ## Installing on Linux
 
@@ -20,12 +20,13 @@ sed -i "s|^Exec=.*|Exec=$HOME/.cargo/bin/dreadfront|" ~/.local/share/application
 ```
 
 The last line is for desktops that don't look for programs in `~/.cargo/bin`. On Wayland the taskbar icon comes from
-these files too. After changing the code, run the first line again.
+these files too. If you change the code, run the first line again to update the installed game.
 
 ## Checks
 
-`./check.sh` runs everything that has to pass: formatting, spelling, dependencies, lints and tests. It runs at low
-priority on half the cores, and GitHub runs the same on every push to `main`. It needs two tools:
+`./check.sh` checks formatting, spelling, dependencies and lints, and runs the tests. It all has to pass. It runs at low
+priority on half the cores, so you can keep working. GitHub runs the same checks on every push to `main` and every pull
+request. You need two tools:
 
 ```bash
 cargo install --locked cargo-deny typos-cli
@@ -36,8 +37,8 @@ The settings are in `rustfmt.toml`, `typos.toml`, `deny.toml`, `clippy.toml` and
 
 ## Tests
 
-`cargo test --release --workspace` runs them all. The ones for the game play through the real mouse and key handlers and
-draw real frames, so they need a graphics driver. To keep the pictures:
+`cargo test --release --workspace` runs them all. The game's tests use the real mouse and key handlers and draw real
+frames, so they need a graphics driver. To keep the pictures:
 
 ```bash
 mkdir -p target/shots && DREADFRONT_SHOTS=$PWD/target/shots cargo test --release -p dreadfront draws
@@ -52,7 +53,7 @@ a checksum of the match:
 cargo run --release -p sim --example bench 12 1 3
 ```
 
-A change that shouldn't affect the rules has to keep the checksum.
+If your change shouldn't affect the rules, the checksum has to stay the same.
 
 This plays two difficulties against each other with equal bonuses, on 20 maps for 15 minutes each, and swaps sides:
 
@@ -60,9 +61,9 @@ This plays two difficulties against each other with equal bonuses, on 20 maps fo
 cargo run --release -p sim --example arena impossible hard 20 15
 ```
 
-Use it for any change to the AI. The results vary a lot from map to map, so mind the "give or take", and check a new
-setting on maps you didn't tune it on.
+Use it for any change to the AI. Results vary a lot from map to map, so look at the "give or take" too. If you tuned a
+setting, check it on maps you didn't tune it on.
 
 ## Commits
 
-They follow [Conventional Commits](https://www.conventionalcommits.org), such as `fix: keep boats off lakes`.
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), such as `fix: keep boats off lakes`.
