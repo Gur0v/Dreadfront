@@ -1,0 +1,18 @@
+[package]
+name = "shaders"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# rust-gpu builds the dylib into SPIR-V; the game uses the lib for the shared types.
+[lib]
+crate-type = ["lib", "dylib"]
+
+[dependencies]
+bytemuck.workspace = true
+spirv-std = { version = "0.11", features = ["bytemuck"] }
+tile.workspace = true
+
+[lints]
+workspace = true

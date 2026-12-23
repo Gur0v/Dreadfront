@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+default-members = ["crates/game"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[workspace.dependencies]
+tile = { path = "crates/tile" }
+sim = { path = "crates/sim" }
+shaders = { path = "crates/shaders" }
+bytemuck = { version = "1", features = ["derive"] }
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_arch, values("spirv"))'] }
+
+[profile.dev]
+opt-level = 1
+
+# The shader compiler runs inside the build script.
+[profile.dev.build-override]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
