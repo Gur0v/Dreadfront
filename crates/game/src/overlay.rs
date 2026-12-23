@@ -176,7 +176,9 @@ impl Map<'_> {
             let at = self.game.pixel_of(self.game.glide(ship.id, ship.at));
             let picked = self.game.fleet.contains(&ship.id);
             self.ship(at, 11.0, Icon::Warship, look::color(self.world, ship.player));
-            if picked || ship.prey.is_some() {
+            // Other people's fights are only noise.
+            let ours = |prey| ship.player == ME || self.world.ship_owner(prey) == Some(ME);
+            if picked || ship.prey.is_some_and(ours) {
                 let ring = Circle::new(at, (7.0 * self.zoom).max(12.0 * self.s));
                 let color = if picked { WHITE } else { HOSTILE };
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, self.game.now * 15.0, color, &ring);

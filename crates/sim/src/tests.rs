@@ -271,6 +271,7 @@ fn ports_trade_and_warships_steal() {
     let mut income = [0, 0];
     for _ in 0..1000 {
         w.step(&[]);
+        assert!(w.trade.iter().all(|t| w.ship_owner(t.id) == Some(t.player)));
         for e in w.events.drain(..) {
             if let Event::Income { player, gold, .. } = e {
                 income[player as usize - 1] += gold;
@@ -289,7 +290,13 @@ fn ports_trade_and_warships_steal() {
         Order::Warship { player: 1, at: at(125, 60) },
         Order::Boat { player: 2, to: at(95, 30), troops: 5_000 },
     ]);
-    run(&mut w, 60);
+    let mut hunted = None;
+    for _ in 0..60 {
+        run(&mut w, 1);
+        hunted = hunted.or_else(|| w.ship_owner(w.warships.first()?.prey?));
+    }
+    assert_eq!(hunted, Some(2), "the warship goes after the other side's boat");
+    assert_eq!(w.ship_owner(w.warships[0].id), Some(1));
     assert!(w.boats.is_empty() && w.tiles_of(2).all(|t| t % W >= 150), "the warship sank the boat");
 }
 

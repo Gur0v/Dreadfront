@@ -405,6 +405,13 @@ impl World {
         boat.or_else(warship).or_else(|| self.trade.iter().find(|t| t.id == id).map(TradeShip::at))
     }
 
+    /// Whose ship of any kind this is, by id.
+    pub fn ship_owner(&self, id: u32) -> Option<u32> {
+        let boat = self.boats.iter().find(|b| b.id == id).map(|b| b.player);
+        let warship = || self.warships.iter().find(|s| s.id == id).map(|s| s.player);
+        boat.or_else(warship).or_else(|| self.trade.iter().find(|t| t.id == id).map(|t| t.player))
+    }
+
     /// The best target in sight: boats, then warships, then trade ships, the nearest first.
     fn prey(&self, ship: &Warship) -> Option<(u32, u32)> {
         let foe = |p: u32| p != ship.player && !self.allied(p, ship.player);
