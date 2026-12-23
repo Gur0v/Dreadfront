@@ -11,7 +11,8 @@ use crate::game::{Game, ME, Tool};
 use crate::hud::kind_icon;
 use crate::look;
 use crate::paint::{
-    ALLIED, BLACK, CENTER, GOLD, HOSTILE, Icon, MUTED, OURS, Painter, WARNING, WHITE, rgb, short, troops,
+    ALLIED, BLACK, CENTER, GOLD, HOSTILE, INK, Icon, MUTED, OURS, PANEL, Painter, WARNING, WHITE, rgb, short,
+    troops,
 };
 
 /// A shape with `sides` corners, one of them at the top; 0 for a circle.
@@ -127,7 +128,12 @@ impl Map<'_> {
     fn ship(&mut self, at: Point, tiles: f64, icon: Icon, color: Color) {
         let size = tiles / 2.0 * self.zoom;
         if self.visible(at, size) {
-            let rim = (size * 0.12).max(1.0);
+            // From afar it's a dot, as its shape would only be a smudge.
+            if size < 5.0 * self.s {
+                self.p.disc(BLACK.with_alpha(0.6), at, 2.2 * self.s);
+                return self.p.disc(color, at, 1.4 * self.s);
+            }
+            let rim = (size * 0.12).max(self.s);
             self.p.rimmed(icon, at, size, color, Some((rim, BLACK.with_alpha(0.85))));
         }
     }
@@ -140,7 +146,7 @@ impl Map<'_> {
             let color = look::color(self.world, boat.player);
             let way = self.line(boat.path.iter().rev().copied());
             if boat.player == ME {
-                self.p.stroke(self.zoom.max(1.0), color.with_alpha(0.588), &way);
+                self.p.stroke(self.zoom.clamp(1.0, 2.5 * self.s), color.with_alpha(0.6), &way);
                 let (to, turn) = (self.at(boat.path[0]), self.game.now * 20.0);
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, turn, HOSTILE, &Circle::new(to, 15.0 * self.s));
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, -turn, HOSTILE, &Circle::new(to, 9.0 * self.s));
@@ -150,7 +156,14 @@ impl Map<'_> {
             if self.zoom > 2.0 && self.visible(at, 0.0) {
                 let size = (2.2 * self.zoom).clamp(9.0, 16.0) * self.s;
                 let below = (at.x, at.y + 3.5 * self.zoom + size / 2.0);
-                self.p.outlined(&troops(boat.troops), size, below, CENTER, WHITE, Some((1.5, BLACK)));
+                self.p.outlined(
+                    &troops(boat.troops),
+                    size,
+                    below,
+                    CENTER,
+                    WHITE,
+                    Some((1.5 * self.s, BLACK)),
+                );
             }
         }
     }
@@ -159,15 +172,20 @@ impl Map<'_> {
         for ship in &self.world.warships {
             let at = self.at(ship.at);
             let picked = self.game.fleet.contains(&ship.id);
-            let color = if ship.prey.is_some() { HOSTILE } else { look::color(self.world, ship.player) };
-            self.ship(at, 11.0, Icon::Warship, color);
-            if picked {
-                let ring = Circle::new(at, (7.0 * self.zoom).max(12.0));
-                self.p.dashes(2.0 * self.s, 6.0 * self.s, self.game.now * 15.0, WHITE, &ring);
+            self.ship(at, 11.0, Icon::Warship, look::color(self.world, ship.player));
+            if picked || ship.prey.is_some() {
+                let ring = Circle::new(at, (7.0 * self.zoom).max(12.0 * self.s));
+                let color = if picked { WHITE } else { HOSTILE };
+                self.p.dashes(2.0 * self.s, 6.0 * self.s, self.game.now * 15.0, color, &ring);
             }
             let health = ship.health / ship.max_health();
             if health < 1.0 && self.zoom > 1.0 {
-                self.meter((at.x, at.y - 6.0 * self.zoom), 11.0, health);
+                let color = match health {
+                    h if h < 0.33 => HOSTILE,
+                    h if h < 0.67 => WARNING,
+                    _ => ALLIED,
+                };
+                self.meter((at.x, at.y - 6.0 * self.zoom), 11.0, health, color);
             }
             for i in 0..ship.stripes {
                 let x = at.x + (i as f64 - 1.0) * 2.5 * self.zoom;
@@ -178,18 +196,17 @@ impl Map<'_> {
             let flown = (self.world.tick - shell.fired) as f64 + self.game.partial();
             let t = (flown / (shell.lands - shell.fired) as f64).min(1.0);
             let at = self.at(shell.from).lerp(self.at(shell.to), t);
-            self.p.disc(BLACK, at, (0.7 * self.zoom).max(1.5));
+            self.p.disc(BLACK, at, (0.7 * self.zoom).max(1.5 * self.s));
         }
     }
 
-    /// A bar that goes from red to green, its width in tiles.
-    fn meter(&mut self, at: (f64, f64), width: f64, full: f64) {
-        let (w, h) = (width * self.zoom, (1.5 * self.zoom).clamp(3.0, 8.0));
+    /// A bar, its width in tiles.
+    fn meter(&mut self, at: (f64, f64), width: f64, full: f64, color: Color) {
+        let (w, h) = (width * self.zoom, (1.5 * self.zoom).clamp(3.0 * self.s, 8.0 * self.s));
         let frame = Rect::new(at.0 - w / 2.0, at.1 - h / 2.0, at.0 + w / 2.0, at.1 + h / 2.0);
-        let color = [0xef4444, 0xf97316, 0xfacc15, 0x4ade80][((full * 4.0) as usize).min(3)];
         self.p.fill(BLACK, &frame);
-        let inner = frame.inset(-1.0);
-        self.p.fill(rgb(color), &Rect { x1: inner.x0 + inner.width() * full.clamp(0.0, 1.0), ..inner });
+        let inner = frame.inset(-self.s);
+        self.p.fill(color, &Rect { x1: inner.x0 + inner.width() * full.clamp(0.0, 1.0), ..inner });
     }
 
     fn buildings(&mut self) {
@@ -206,17 +223,33 @@ impl Map<'_> {
         };
         for b in &self.world.buildings {
             let at = self.at(b.at);
-            if !self.visible(at, 60.0) {
+            if !self.visible(at, 40.0 * self.s * (self.zoom / 7.0).max(1.0)) {
                 continue;
             }
             let owner = self.world.owner(b.at);
-            let fade = if pointed.is_some_and(|k| k != b.kind) { 0.3 } else { 1.0 };
+            let fade = match pointed {
+                Some(kind) => {
+                    if kind == b.kind {
+                        1.0
+                    } else {
+                        0.3
+                    }
+                }
+                None if box_ == 0.0 && owner != ME => 0.6,
+                None if box_ > 0.0 && self.under_name(owner, at) => 0.35,
+                None => 1.0,
+            };
             let ready = b.done <= self.world.tick;
-            let color = if ready { look::dark(self.world, owner) } else { rgb(0xc6c6c6) }.with_alpha(fade);
+            let color = if ready {
+                look::dark(self.world, owner)
+            } else {
+                if box_ == 0.0 { MUTED } else { rgb(0xc6c6c6) }
+            }
+            .with_alpha(fade);
             if box_ == 0.0 {
-                let r = 3.0 + 3.0 * self.zoom;
+                let r = 2.0 + 1.5 * self.zoom;
                 self.p.disc(rgb(0x111111).with_alpha(fade), at, r * self.s);
-                self.p.disc(color, at, (r - 1.5) * self.s);
+                self.p.disc(color, at, (r - 1.0) * self.s);
                 continue;
             }
             let (sides, scale) = shape(b.kind);
@@ -225,17 +258,17 @@ impl Map<'_> {
             self.p.fill(color, &badge);
             let rim = if pointed == Some(b.kind) { WHITE } else { rgb(0x111111).with_alpha(fade) };
             self.p.stroke(r * 0.12, rim, &badge);
-            let (low, glyph) = if sides == 3 { (r * 0.12, 0.46) } else { (0.0, 0.56) };
+            let (low, glyph) = if sides == 3 { (r * 0.04, 0.46) } else { (0.0, 0.56) };
             self.p.icon(
                 kind_icon(b.kind),
                 (at.x, at.y + low),
                 r * glyph / scale.sqrt(),
-                WHITE.with_alpha(fade),
+                if ready { WHITE } else { PANEL }.with_alpha(fade),
             );
             if b.level > 1 {
                 let level = b.level.to_string();
                 let above = (at.x, at.y - r - 6.0 * self.s);
-                self.p.outlined(&level, 14.0 * self.s, above, CENTER, WHITE, Some((1.5, BLACK)));
+                self.p.outlined(&level, 14.0 * self.s, above, CENTER, WHITE, Some((1.5 * self.s, BLACK)));
             }
             let part = |left: u32, whole: u32| 1.0 - left as f64 / whole as f64;
             let tick = self.world.tick;
@@ -248,10 +281,12 @@ impl Map<'_> {
                 next.map(|t| part((t - tick).min(sim::SILO_RELOAD), sim::SILO_RELOAD))
             };
             if let Some(progress) = progress {
-                self.meter((at.x, at.y + r + 5.0), (2.0 * r / self.zoom).max(8.0), progress);
+                let under = badge.bounding_box().y1 + 6.0 * self.s;
+                self.meter((at.x, under), (2.0 * r / self.zoom).max(8.0), progress, WHITE);
             }
             if b.gone.is_some() {
-                self.p.icon(Icon::Cross, at, r * 0.8, HOSTILE);
+                let rim = Some((1.5 * self.s, BLACK.with_alpha(0.85)));
+                self.p.rimmed(Icon::Cross, at, r * 0.8, HOSTILE, rim);
             }
         }
     }
@@ -290,9 +325,8 @@ impl Map<'_> {
                 trail.move_to(start);
                 (1..=step).for_each(|i| trail.line_to(point(i)));
                 trail.line_to(at);
-                self.p.stroke(self.zoom.max(1.5), color.with_alpha(0.588), &trail);
+                self.p.stroke(self.zoom.clamp(1.5, 3.0 * self.s), color.with_alpha(0.8), &trail);
             }
-            let hot = [0xef4444, 0xf97316, 0xfacc15, 0xffffff][(self.game.now * 12.0) as usize % 4];
             let size = match nuke.weapon {
                 Weapon::Atom => 3.5,
                 Weapon::Hydrogen => 4.5,
@@ -304,7 +338,7 @@ impl Map<'_> {
                 self.p.disc(WARNING.with_alpha(0.35), at, size * 1.5);
             }
             self.p.disc(BLACK, at, size * 0.75);
-            self.p.disc(rgb(hot), at, size * 0.55);
+            self.p.disc(GOLD, at, size * 0.55);
             if nuke.weapon == Weapon::Warhead || nuke.weapon == Weapon::Mirv {
                 continue;
             }
@@ -322,8 +356,12 @@ impl Map<'_> {
             let t = ((self.world.tick - i.launched) as f64 + partial) / (i.lands - i.launched).max(1) as f64;
             let from = self.at(i.from);
             let at = from.lerp(self.game.pixel_of(Vec2::new(i.to.0, i.to.1)), t.min(1.0));
-            self.p.stroke(self.zoom.max(1.0), WHITE.with_alpha(0.5), &vello::kurbo::Line::new(from, at));
-            self.p.disc(WHITE, at, (1.5 * self.zoom).max(2.0));
+            self.p.stroke(
+                self.zoom.clamp(1.0, 2.0 * self.s),
+                WHITE.with_alpha(0.5),
+                &vello::kurbo::Line::new(from, at),
+            );
+            self.p.disc(WHITE, at, (1.5 * self.zoom).max(2.0 * self.s));
         }
     }
 
@@ -342,28 +380,43 @@ impl Map<'_> {
             let fire = (1.0 - age / 0.63).max(0.0);
             let hot = if blast.weapon.is_some() { reach * 0.45 } else { 5.0 } * self.zoom;
             let grow = 0.4 + 0.6 * (age / 0.3).min(1.0);
-            for (size, color) in [(1.0, 0xf97316), (0.75, 0xfacc15), (0.45, 0xffffff)] {
-                self.p.disc(rgb(color).with_alpha(0.8 * fire as f32), at, hot * size * grow);
+            for (size, color) in [(1.0, WARNING), (0.75, GOLD), (0.45, WHITE)] {
+                self.p.disc(color.with_alpha(0.8 * fire as f32), at, hot * size * grow);
             }
             let ring = Circle::new(at, reach * t.sqrt() * self.zoom);
             self.p.stroke((3.0 * self.s).max(self.zoom), WHITE.with_alpha(1.0 - t as f32), &ring);
         }
     }
 
+    /// Where a player's name is and how big, if there's room for it or it has to be there.
+    fn name(&self, id: u32, forced: bool) -> Option<(Point, f64)> {
+        let label = self.game.labels.get(id as usize).filter(|l| l.size > 0.0)?;
+        let (size, s) = (label.size as f64 * self.zoom, self.s);
+        let least = if forced { 12.0 } else { 9.0 };
+        (forced || size >= 5.0 * s).then(|| (self.game.pixel_of(label.at), size.clamp(least * s, 56.0 * s)))
+    }
+
+    /// Whether this would hide the owner's name or troops.
+    fn under_name(&self, owner: u32, at: Point) -> bool {
+        self.name(owner, owner == ME).is_some_and(|(name, size)| {
+            let off = at - name;
+            off.x.abs() < 1.5 * size && (-0.8..1.6).contains(&(off.y / size))
+        })
+    }
+
     fn names(&mut self) {
         let hovered = self.game.hover().map(|t| self.world.owner(t));
         let leader =
             (1..self.world.players.len() as u32).max_by_key(|&p| self.world.players[p as usize].tiles);
-        for (id, label) in self.game.labels.iter().enumerate().skip(1) {
-            let id = id as u32;
+        // Yours and the one under the mouse are always there, on top of the others.
+        let mut ids: Vec<u32> = (1..self.game.labels.len() as u32).collect();
+        ids.sort_by_key(|&id| (id == ME, hovered == Some(id)));
+        for id in ids {
             let player = &self.world.players[id as usize];
-            let size = label.size as f64 * self.zoom;
-            let forced = hovered == Some(id);
-            if !player.alive() || label.size == 0.0 || size < 6.4 && !forced {
+            let Some((at, size)) = self.name(id, hovered == Some(id) || id == ME) else { continue };
+            if !player.alive() {
                 continue;
             }
-            let (at, size) =
-                (self.game.pixel_of(label.at), size.clamp(12.0 * self.s * forced as u32 as f64, 400.0));
             if !self.visible(at, size * 8.0) {
                 continue;
             }
@@ -372,14 +425,17 @@ impl Map<'_> {
                 Role::Nation => rgb(0x262626),
                 Role::Tribe => rgb(0x474747),
             };
-            let line = Some((1.4 * self.s, look::color(self.world, id)));
-            if forced {
-                let glow = Some((4.0 * self.s, WHITE.with_alpha(0.5)));
+            let halo = look::halo(self.world, id);
+            let width = (size * 0.08).clamp(1.2 * self.s, 3.0 * self.s);
+            let line = Some((width, halo));
+            if hovered == Some(id) {
+                let glow = Some((width + 3.0 * self.s, WHITE.with_alpha(0.7)));
                 self.p.outlined(&look::name(self.world, id, ME), size, at, CENTER, ink, glow);
             }
             self.p.outlined(&look::name(self.world, id, ME), size, at, CENTER, ink, line);
-            let below = (at.x, at.y + size * 0.95);
-            self.p.outlined(&troops(player.troops), size * 0.6, below, CENTER, ink, line);
+            let small = (size * 0.6).max(9.0 * self.s);
+            let below = (at.x, at.y + size * 0.6 + small * 0.6);
+            self.p.outlined(&troops(player.troops), small, below, CENTER, ink, line);
 
             let mut icons = Vec::new();
             let blink = |left: u32| left > 300 || (self.game.now * 3.0).fract() < 0.6;
@@ -416,8 +472,17 @@ impl Map<'_> {
             }
             let Some(&at) = self.game.fronts.get(&(a.player, a.target)) else { continue };
             let color = if a.player == ME { OURS } else { HOSTILE };
-            let at = self.game.pixel_of(at);
-            self.p.outlined(&troops(a.troops as u64), 17.0 * self.s, at, CENTER, color, Some((2.0, BLACK)));
+            let mut at = self.game.pixel_of(at);
+            // Below the name and the count, not on them.
+            for id in [a.player, a.target].into_iter().filter(|&p| p != tile::NOBODY) {
+                if let Some((name, size)) = self.name(id, id == ME) {
+                    let off = at - name;
+                    if off.x.abs() < 1.8 * size && (-0.9..1.8).contains(&(off.y / size)) {
+                        at.y = name.y + 1.8 * size + 8.0 * self.s;
+                    }
+                }
+            }
+            self.p.tag(&troops(a.troops as u64), 13.0 * self.s, at, color, self.s);
         }
     }
 
@@ -432,12 +497,12 @@ impl Map<'_> {
                 let rim = Some((1.5 * self.s, BLACK.with_alpha(fade)));
                 self.p.rimmed(Icon::Swords, at, size, WHITE.with_alpha(fade), rim);
                 let below = (at.x, at.y + (8.0 * self.zoom).max(26.0 * self.s));
-                let line = Some((2.0, BLACK.with_alpha(fade)));
+                let line = Some((2.0 * self.s, BLACK.with_alpha(fade)));
                 self.p.outlined(&f.text, 18.0 * self.s, below, CENTER, GOLD.with_alpha(fade), line);
             } else if self.zoom >= 0.3 {
                 let size = (6.0 * self.zoom).clamp(10.0 * self.s, 22.0 * self.s);
                 let up = (at.x, at.y - (4.0 + 3.0 * age) * self.zoom);
-                let line = Some((1.5, BLACK.with_alpha(fade)));
+                let line = Some((1.5 * self.s, BLACK.with_alpha(fade)));
                 self.p.outlined(&f.text, size, up, CENTER, WHITE.with_alpha(fade), line);
             }
         }
@@ -465,7 +530,7 @@ impl Map<'_> {
         };
         let mut paint = color;
         if let Tool::Nuke(weapon) = tool {
-            if !self.world.blast_betrays(ME, site, weapon.radii(), weapon.betrayal()).is_empty() {
+            if ok && !self.world.blast_betrays(ME, site, weapon.radii(), weapon.betrayal()).is_empty() {
                 paint = WARNING;
             }
             if let Ok(silo) = self.world.can_nuke(ME, weapon, site) {
@@ -482,8 +547,8 @@ impl Map<'_> {
         }
         if range > 0 {
             let ring = Circle::new(at, range as f64 * self.zoom);
-            self.p.fill(paint.with_alpha(0.2), &ring);
-            self.p.stroke(self.zoom.max(1.5), paint.with_alpha(0.5), &ring);
+            self.p.fill(paint.with_alpha(0.08), &ring);
+            self.p.stroke(2.0 * s, paint.with_alpha(0.8), &ring);
         }
         let icon = crate::hud::tool_icon(tool);
         if let Tool::Build(kind) = tool {
@@ -493,17 +558,17 @@ impl Map<'_> {
             self.p.fill(fill.with_alpha(0.6), &badge);
             self.p.stroke(2.0 * s, BLACK.with_alpha(0.6), &badge);
         }
-        self.p.icon(icon, at, 9.0 * s, WHITE.with_alpha(0.9));
+        self.p.rimmed(icon, at, 9.0 * s, WHITE, Some((1.5 * s, BLACK.with_alpha(0.85))));
         let price = tool.price(self.world);
         let ink = match ok {
-            true => WHITE,
+            true => GOLD,
             false if self.game.me().gold < price => HOSTILE,
             false => MUTED,
         };
         let below = Point::new(at.x, at.y + 34.0 * s);
-        self.p.outlined(&short(price), 18.0 * s, below, CENTER, ink, Some((2.0, BLACK)));
+        self.p.tag(&short(price), 14.0 * s, below, ink, s);
         if let Err(why) = placed {
-            self.p.outlined(why, 13.0 * s, (below.x, below.y + 20.0 * s), CENTER, WHITE, Some((2.0, BLACK)));
+            self.p.tag(why, 13.0 * s, (below.x, below.y + 24.0 * s), INK, s);
         }
     }
 }

@@ -253,6 +253,7 @@ fn alliances_by_card_and_key() {
     let mut game = Game::playing();
     let nation = (2..14).find(|&p| game.world.players[p as usize].alive()).unwrap();
     game.world.requests.push(sim::Request { from: nation, to: ME, expires: game.world.tick + 200 });
+    game.run(0.4);
     game.press(Action::Order(Order::Ally { player: ME, with: nation }));
     game.run(0.2);
     assert!(game.world.allied(ME, nation));
@@ -279,9 +280,11 @@ fn losing_ends_the_match_and_a_new_one_can_start() {
     });
     game.run(0.3);
     assert!(!game.me().alive());
+    game.paint();
+    assert!(game.hits.iter().all(|h| h.1 != Action::NewGame), "a stray click doesn't restart");
+    game.run(0.5);
     game.press(Action::Watch);
     assert!(game.watching);
-    game.watching = false;
     game.press(Action::NewGame);
     assert!(game.world.spawning() && !game.watching);
 }
@@ -358,10 +361,13 @@ fn draws_the_game() {
     (game.center, game.zoom) = (game.size() / 2.0, 0.78);
     game.next_look();
     shot(&mut game, "far");
+    game.held.insert(KeyCode::Space);
+    shot(&mut game, "relations");
+    game.held.clear();
     let open = game.spot(foe);
     game.move_to(open);
     game.button(MouseButton::Right, ElementState::Pressed);
-    game.move_to(open + Vec2::new(0.0, 60.0));
+    game.move_to(open + Vec2::new(65.0, 0.0));
     shot(&mut game, "menu");
 }
 
@@ -371,7 +377,7 @@ fn draws_the_panels() {
     let (device, queue) = gpu();
     let mut screen = crate::Canvas::new(device.clone(), queue.clone(), wgpu::TextureFormat::Rgba8Unorm);
     let mut shot = |game: &mut Game, name: &str| {
-        let target = canvas(&device, (1600, 900));
+        let target = canvas(&device, (game.screen.x as u32, game.screen.y as u32));
         for _ in 0..2 {
             screen.draw(game, 1.0, &target.create_view(&Default::default()));
         }
@@ -388,6 +394,7 @@ fn draws_the_panels() {
     game.run(0.5);
     let nation = (2..14).find(|&p| game.world.players[p as usize].alive()).expect("a nation");
     game.world.requests.push(sim::Request { from: nation, to: ME, expires: game.world.tick + 150 });
+    game.advance(0.0);
     game.zoom = 5.0;
     game.paint();
     let action = Action::Pick(Tool::Build(Kind::Factory));
@@ -395,10 +402,63 @@ fn draws_the_panels() {
     game.move_to(Vec2::new(button.x as f32, button.y as f32));
     shot(&mut game, "panels");
     assert!(game.under_mouse() == Some(action), "the tooltip leaves its button free");
+    game.pinned = Some(nation);
+    game.look_at(game.home(), 5.0);
+    game.move_to(Vec2::ZERO);
+    game.resize(winit::dpi::PhysicalSize::new(1024, 680), 1.0);
+    shot(&mut game, "narrow");
+    game.resize(winit::dpi::PhysicalSize::new(1600, 900), 1.0);
+    game.pinned = None;
     game.world.winner = Some(ME);
+    game.ended = Some(game.now - 1.0);
     game.world.players[ME as usize].tiles = game.world.land * 81 / 100;
     game.move_to(Vec2::new(800.0, 60.0));
     shot(&mut game, "end");
+}
+
+/// In windows of every size, no panel lies on another.
+#[test]
+fn panels_never_overlap() {
+    let sizes = [(768, 560), (800, 600), (960, 640), (1100, 700), (1280, 720), (1400, 800), (1920, 1080)];
+    for ((w, h), scale) in sizes.into_iter().flat_map(|size| [(size, 1), (size, 2)]) {
+        let screen = winit::dpi::PhysicalSize::new(w * scale, h * scale);
+        let mut start = Game::new(5, Difficulty::Medium);
+        start.resize(screen, scale as f64);
+        apart(&mut start, 2);
+
+        let mut game = Game::playing();
+        game.resize(screen, scale as f64);
+        for from in 2..5 {
+            game.world.requests.push(sim::Request { from, to: ME, expires: game.world.tick + 150 });
+        }
+        for id in 0..12 {
+            let path = vec![game.home(); 30];
+            game.world.boats.push(sim::Boat { id, path, player: ME, troops: 5000, home: false });
+        }
+        game.pinned = Some(2);
+        for (leaderboard, message, watching) in
+            [(true, true, false), (true, false, false), (false, true, false), (true, true, true)]
+        {
+            (game.leaderboard, game.paused, game.watching) = (leaderboard, message, watching);
+            game.toast = message.then_some(("Not enough gold", game.now));
+            apart(&mut game, 8);
+        }
+    }
+}
+
+/// Paints, then checks that at least so many panels are in the window and none lies on another.
+fn apart(game: &mut Game, least: usize) {
+    game.paint();
+    let (w, h) = (game.screen.x as f64, game.screen.y as f64);
+    let panels: Vec<_> = game.hits.iter().filter(|h| h.1 == Action::Nothing).map(|h| h.0).collect();
+    assert!(panels.len() >= least, "{w}x{h}: only {} panels", panels.len());
+    for (i, a) in panels.iter().enumerate() {
+        let on = a.x0 >= 0.0 && a.y0 >= 0.0 && a.x1 <= w && a.y1 <= h;
+        assert!(on, "{w}x{h}: {a:?} is outside");
+        for b in &panels[i + 1..] {
+            assert!(a.intersect(*b).area() < 1.0, "{w}x{h}: {a:?} lies on {b:?}");
+        }
+    }
 }
 
 impl Game {

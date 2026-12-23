@@ -203,6 +203,12 @@ pub struct Game {
     pub leaderboard: bool,
     /// The end screen was closed.
     pub watching: bool,
+    /// When the end screen came up, if it's there.
+    pub ended: Option<f64>,
+    /// Whose land the mouse was on last, and when.
+    pub pointed: Option<(u32, f64)>,
+    /// Who the alliance cards are from, and since when it's these.
+    pub cards: (Vec<u32>, f64),
     pub labels: Vec<Label>,
     next_labels: f64,
     /// Where the troop counts on the fronts are, by attacker and target.
@@ -250,6 +256,9 @@ impl Game {
             alarm: None,
             leaderboard: false,
             watching: false,
+            ended: None,
+            pointed: None,
+            cards: Default::default(),
             labels: Vec::new(),
             next_labels: 0.0,
             fronts: HashMap::new(),
@@ -260,9 +269,18 @@ impl Game {
         game
     }
 
-    /// Shows the whole map.
+    /// Shows the whole map, between the panels at the top and the bottom.
     fn fit(&mut self) {
-        self.zoom = (self.screen / self.size()).min_element() * 0.9;
+        let s = self.panel_scale() as f32;
+        let (top, bottom) = (96.0 * s, (crate::hud::TITLE as f32 + 24.0) * s);
+        let room = self.screen - Vec2::new(48.0 * s, top + bottom);
+        self.zoom = (room / self.size()).min_element().clamp(*ZOOM.start(), *ZOOM.end());
+        self.center = self.size() / 2.0 + Vec2::new(0.0, (bottom - top) / 2.0 / self.zoom);
+    }
+
+    /// Window pixels for each pixel of the panels. They shrink in small windows.
+    pub fn panel_scale(&self) -> f64 {
+        self.scale.min(self.screen.x as f64 / 768.0).min(self.screen.y as f64 / 560.0)
     }
 
     pub fn size(&self) -> Vec2 {
@@ -290,7 +308,8 @@ impl Game {
             time: self.now as f32,
             hover: self.hover().map_or(0, |t| self.world.owner(t)),
             relations: self.held.contains(&KeyCode::Space) as u32,
-            pad: UVec2::ZERO,
+            scale: self.panel_scale() as f32,
+            pad: 0,
         }
     }
 
@@ -335,6 +354,26 @@ impl Game {
         if self.paused { 0.0 } else { (self.behind / TICK).min(1.0) }
     }
 
+    /// Alliances to answer: with whom, whether it's a new one, and the ticks left.
+    pub fn offers(&self) -> Vec<(u32, bool, u32)> {
+        let world = &self.world;
+        let asked = world.requests.iter().filter(|r| r.to == ME);
+        let mut offers: Vec<_> = asked.map(|r| (r.from, true, r.expires - world.tick)).collect();
+        for ally in world.allies(ME) {
+            let alliance = world.alliance(ME, ally).expect("allied");
+            let left = alliance.ends - world.tick;
+            if left <= sim::RENEW_TICKS && !alliance.extend[(ME > ally) as usize] {
+                offers.push((ally, false, left));
+            }
+        }
+        offers
+    }
+
+    /// The mouse button went down on this and is still down.
+    pub fn pressing(&self, action: Action) -> bool {
+        self.press.as_ref().is_some_and(|p| p.on == Some(action))
+    }
+
     fn say(&mut self, what: &'static str) {
         self.toast = Some((what, self.now));
     }
@@ -368,6 +407,18 @@ impl Game {
         self.labels.iter_mut().for_each(|l| l.glide(dt as f32));
         let real = self.me().troops as f64;
         self.shown_troops += (real - self.shown_troops) * (1.0 - (-dt * 15.0).exp());
+
+        let over = !self.world.spawning() && (self.world.winner.is_some() || !self.me().alive());
+        self.ended = (over && !self.watching).then(|| self.ended.unwrap_or(now));
+        match self.hover().map(|t| self.world.owner(t)).filter(|&p| self.world.is_player(p)) {
+            Some(who) => self.pointed = Some((who, now)),
+            // Short gaps between countries don't make the panel blink.
+            None => self.pointed = self.pointed.filter(|p| now < p.1 + 0.15),
+        }
+        let cards: Vec<u32> = self.offers().iter().map(|o| o.0).collect();
+        if cards != self.cards.0 {
+            self.cards = (cards, now);
+        }
 
         let mut fronts = HashMap::new();
         for a in self.world.attacks.iter().filter(|a| a.player == ME || a.target == ME) {
@@ -415,7 +466,11 @@ impl Game {
     fn tick(&mut self) {
         let spawning = self.world.spawning();
         let orders = std::mem::take(&mut self.orders);
+        let undecided = self.world.winner.is_none();
         self.world.step(&orders);
+        if undecided && self.world.winner.is_some() {
+            self.watching = false;
+        }
         if spawning && !self.world.spawning() {
             self.leaderboard = true;
             self.zoom = 8.0;
@@ -478,7 +533,7 @@ impl Game {
                 self.alarm = Some((HOSTILE, self.now));
             }
             Event::Betrayed { by: ME, ally } => {
-                self.write(WARNING, format!("You betrayed {}: you're a traitor for 30 seconds", name(ally)));
+                self.write(WARNING, format!("You betrayed {} and are a traitor for 30s", name(ally)));
             }
             Event::Expired { a, b } if a == ME || b == ME => {
                 let other = name(if a == ME { b } else { a });
@@ -518,6 +573,8 @@ impl Game {
                     _ => {}
                 }
             }
+            // Nothing stays lit up.
+            WindowEvent::CursorLeft { .. } if self.press.is_none() => self.mouse = Vec2::splat(-1.0),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 self.press = Some(Press { at: self.mouse, on: self.under_mouse() });
                 self.moved = 0.0;
@@ -539,7 +596,7 @@ impl Game {
                     return;
                 }
                 if let Some(tile) = self.hover().filter(|_| self.me().alive()) {
-                    self.menu = Some(Menu::new(self.mouse_point(), tile, self.screen, self.scale));
+                    self.menu = Some(Menu::new(self.mouse_point(), tile, self.screen, self.panel_scale()));
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } => {
@@ -564,7 +621,9 @@ impl Game {
     fn slide(&mut self) {
         let track = self.hits.iter().find(|h| h.1 == Action::Slide);
         let Some((track, _)) = track else { return };
-        let share = (self.mouse.x as f64 - track.x0) / track.width();
+        // The knob sticks out at both ends.
+        let knob = crate::hud::KNOB * self.panel_scale();
+        let share = (self.mouse.x as f64 - track.x0 - knob) / (track.width() - 2.0 * knob);
         self.share = (share * 100.0).round().clamp(1.0, 100.0) as u32;
     }
 
@@ -610,7 +669,7 @@ impl Game {
         }
         let held = |k| self.held.contains(&k);
         if held(KeyCode::ControlLeft) || held(KeyCode::ControlRight) {
-            let menu = Menu::new(self.mouse_point(), at, self.screen, self.scale);
+            let menu = Menu::new(self.mouse_point(), at, self.screen, self.panel_scale());
             return self.menu = Some(menu.open(crate::menu::Page::Build));
         }
         if tile::is_land(self.world.tiles[at as usize]) && self.world.owner(at) != ME {
@@ -677,7 +736,7 @@ impl Game {
             Action::Leaderboard => self.leaderboard ^= true,
             Action::Pause => self.paused ^= true,
             Action::Speed => self.speed = (self.speed + 1) % SPEEDS.len(),
-            Action::Watch => self.watching = true,
+            Action::Watch => (self.watching, self.ended) = (true, None),
             Action::NewGame => self.restart(self.world.difficulty),
             Action::Difficulty(difficulty) => self.restart(difficulty),
         }

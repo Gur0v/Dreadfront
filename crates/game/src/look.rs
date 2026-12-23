@@ -1,5 +1,6 @@
 //! What each player looks like: name, colors, and where the name goes on the map.
 
+use crate::paint::{ALLIED, HOSTILE, MUTED, OURS, WHITE};
 use shaders::Paint;
 use sim::{Role, World};
 use spirv_std::glam::{Vec2, Vec3, vec3};
@@ -49,7 +50,7 @@ fn oklch(l: f32, c: f32, hue: f32) -> Vec3 {
 pub fn colors(world: &World, player: u32) -> (Vec3, Vec3) {
     // Hues a golden angle apart stay distinct; lightness tells the rest apart.
     let hue = player as f32 * 2.399_963 + 3.9;
-    let shade = [0.70, 0.60, 0.80][player as usize % 3];
+    let shade = [0.70, 0.56, 0.82, 0.63][player as usize % 4];
     let (l, c, hue) = match world.role(player) {
         Role::Human => (0.66, 0.21, hue),
         Role::Nation => (shade, 0.14, hue),
@@ -57,7 +58,7 @@ pub fn colors(world: &World, player: u32) -> (Vec3, Vec3) {
     };
     let fill = oklch(l, c, hue);
     let grey = Vec3::splat(fill.dot(vec3(0.3, 0.59, 0.11)));
-    (grey.lerp(fill, 0.85), oklch(l - 0.14, c, hue))
+    (grey.lerp(fill, 0.85), oklch((l - 0.14).min(0.64), c, hue))
 }
 
 pub fn color(world: &World, player: u32) -> Color {
@@ -70,24 +71,27 @@ pub fn dark(world: &World, player: u32) -> Color {
     Color::new([c.x, c.y, c.z, 1.0])
 }
 
+/// Around the letters of a name, so that they stand out from the land.
+pub fn halo(world: &World, player: u32) -> Color {
+    let c = colors(world, player).0.lerp(Vec3::ONE, 0.6);
+    Color::new([c.x, c.y, c.z, 1.0])
+}
+
 /// How the map shader paints everyone, seen by `me`.
 pub fn paints(world: &World, me: u32) -> Vec<Paint> {
     (0..world.players.len() as u32)
         .map(|p| {
             let (fill, border) = colors(world, p);
             let ally = world.allied(p, me);
-            let border = if ally {
-                border.lerp(vec3(0.0, 1.0, 0.0), 0.35)
-            } else if !world.trades(p, me) {
-                border.lerp(vec3(1.0, 0.0, 0.0), 0.35)
-            } else {
-                border
+            let plain = |c: Color| vec3(c.components[0], c.components[1], c.components[2]);
+            // The same meanings as in the panels.
+            let (tint, much, relation) = match () {
+                _ if p == me => (WHITE, 0.85, OURS),
+                _ if ally => (ALLIED, 0.7, ALLIED),
+                _ if !world.trades(p, me) => (HOSTILE, 0.7, HOSTILE),
+                _ => (MUTED, 0.0, MUTED),
             };
-            let relation = match () {
-                _ if p == me => vec3(0.2, 0.85, 0.3),
-                _ if ally => vec3(0.95, 0.85, 0.2),
-                _ => vec3(0.9, 0.2, 0.2),
-            };
+            let (border, relation) = (border.lerp(plain(tint), much), plain(relation));
             Paint { fill: fill.extend(1.0), border: border.extend(1.0), relation: relation.extend(1.0) }
         })
         .collect()
@@ -166,7 +170,8 @@ pub fn place(world: &World, labels: &mut Vec<Label>, me: u32) {
         let room = (2.0 * wide / letters).min(tall / 3.0);
         let middle = Vec2::new((b.1 * STEP) as f32 + wide / 2.0, (b.2 * STEP) as f32 + tall / 2.0);
         label.to = middle - Vec2::new(0.0, room / 3.0);
-        label.to_size = (0.4 * room).floor().max(4.0) * (room / 4.0).min(3.0);
+        let size = (0.4 * room).floor().max(4.0) * (room / 4.0).min(3.0);
+        label.to_size = size.min(1.6 * wide / letters);
         if first || label.size == 0.0 {
             (label.at, label.size) = (label.to, label.to_size);
         }

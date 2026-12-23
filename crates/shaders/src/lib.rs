@@ -23,7 +23,9 @@ pub struct View {
     pub hover: u32,
     /// Not 0: paint players by what they are to the person playing.
     pub relations: u32,
-    pub pad: UVec2,
+    /// Screen pixels for each pixel of the layout.
+    pub scale: f32,
+    pub pad: u32,
 }
 
 /// How to draw a player. Colors are sRGB, like everything here.
@@ -49,11 +51,13 @@ fn hash(x: u32, y: u32) -> f32 {
     ((h >> 16) & 0xff) as f32 / 255.0
 }
 
-/// Pale lowlands, sandy hills, white mountains, blue water.
-fn terrain(t: u32, shore: bool) -> Vec3 {
+/// Pale lowlands, sandy hills, white mountains, blue water. `open` is 0 at the edge of the map,
+/// where the sea hides how the land was sunk.
+fn terrain(t: u32, shore: bool, open: f32) -> Vec3 {
     let height = tile::height(t);
     if !tile::is_land(t) {
-        let ocean = vec3(0.278, 0.522, 0.710) - ((tile::SEA - height) / 6).min(10) as f32 / 255.0;
+        let shallow = (1.0 - (tile::SEA - height) as f32 / 48.0).max(0.0) * open;
+        let ocean = vec3(0.235, 0.475, 0.660).lerp(vec3(0.365, 0.610, 0.765), shallow * shallow);
         return if shore { ocean.lerp(Vec3::ONE, 0.3) } else { ocean };
     }
     if shore {
@@ -64,14 +68,57 @@ fn terrain(t: u32, shore: bool) -> Vec3 {
     } else if height < tile::MOUNTAIN {
         vec3(0.863, 0.796, 0.620) + 2.0 * (height - tile::HIGHLAND) as f32 * 0.5 / 255.0
     } else {
-        vec3(0.902, 0.902, 0.902) + ((height - tile::MOUNTAIN) as f32 / 4.0).min(15.0) / 255.0
+        vec3(0.871, 0.871, 0.871) + ((height - tile::MOUNTAIN) as f32 / 4.0).min(15.0) / 255.0
     }
+}
+
+/// The table around the map, and the scale along the map's edge.
+fn table(world: Vec2, view: &View) -> Vec3 {
+    let (w, h) = (view.map.x as f32, view.map.y as f32);
+    let beside = (-world.x).max(world.x - w);
+    let above = (-world.y).max(world.y - h);
+    let away = beside.max(above) * view.zoom / view.scale;
+    let light = vec3(0.55, 0.55, 0.57);
+    if away < 1.0 {
+        return light;
+    }
+    if !(4.0..8.0).contains(&away) {
+        return vec3(0.059, 0.059, 0.063);
+    }
+    if beside > 0.0 && above > 0.0 {
+        return light;
+    }
+    let along = if beside > above { world.y } else { world.x };
+    let long = match view.zoom / view.scale {
+        z if z < 1.5 => 64.0,
+        z if z < 3.0 => 32.0,
+        z if z < 6.0 => 16.0,
+        _ => 8.0,
+    };
+    if (along / long).floor() as i32 & 1 == 0 { light } else { vec3(0.30, 0.30, 0.32) }
+}
+
+/// The sea is flat.
+fn ground_height(t: u32) -> f32 {
+    tile::height(t).max(tile::SEA) as f32
+}
+
+/// How much light falls on the slope, from the top left as on printed maps.
+fn relief(x: u32, y: u32, view: &View, tiles: &[u32]) -> f32 {
+    let (w, h) = (view.map.x, view.map.y);
+    let reach = 2;
+    let (left, right) = (x.max(reach) - reach, (x + reach).min(w - 1));
+    let (up, down) = (y.max(reach) - reach, (y + reach).min(h - 1));
+    let rise = ground_height(tiles[(y * w + right) as usize]) - ground_height(tiles[(y * w + left) as usize])
+        + ground_height(tiles[(down * w + x) as usize])
+        - ground_height(tiles[(up * w + x) as usize]);
+    (rise * 0.007).clamp(-0.10, 0.07)
 }
 
 fn color(world: Vec2, view: &View, tiles: &[u32], paints: &[Paint]) -> Vec3 {
     let (w, h) = (view.map.x, view.map.y);
     if world.x < 0.0 || world.y < 0.0 || world.x >= w as f32 || world.y >= h as f32 {
-        return vec3(0.059, 0.059, 0.063);
+        return table(world, view);
     }
     let (x, y) = (world.x as u32, world.y as u32);
     let at = y * w + x;
@@ -84,7 +131,11 @@ fn color(world: Vec2, view: &View, tiles: &[u32], paints: &[Paint]) -> Vec3 {
         || tile::is_land(right) != land
         || tile::is_land(up) != land
         || tile::is_land(down) != land;
-    let ground = terrain(here, shore);
+    let rim = x.min(y).min(w - 1 - x).min(h - 1 - y) as f32;
+    let mut ground = terrain(here, shore, ((rim - 48.0) / 64.0).clamp(0.0, 1.0));
+    if land {
+        ground *= 1.0 + relief(x, y, view, tiles);
+    }
 
     if here & tile::FALLOUT != 0 {
         let drift = (world.x * 0.35 + view.time * 0.9).sin() * (world.y * 0.31 - view.time * 0.7).sin();
@@ -104,7 +155,7 @@ fn color(world: Vec2, view: &View, tiles: &[u32], paints: &[Paint]) -> Vec3 {
     let guarded = here & tile::GUARDED != 0;
     if view.relations != 0 {
         let relation = paint.relation.truncate();
-        return ground.lerp(relation, if border { 1.0 } else { 0.15 });
+        return ground.lerp(relation, if border { 1.0 } else { 0.45 });
     }
     if border {
         let line = paint.border.truncate();

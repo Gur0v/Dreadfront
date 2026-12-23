@@ -9,11 +9,15 @@ use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
 use crate::hud::tool_icon;
-use crate::paint::{ALLIED, GOLD, HOSTILE, INK, Icon, LEFT, PANEL, Painter, RAISED, WARNING, rgb, short};
+use crate::paint::{
+    ALLIED, GOLD, HOSTILE, INK, Icon, LEFT, MUTED, PANEL, Painter, RAISED, RIGHT, WARNING, rgb, short,
+};
 
 const CORE: f64 = 30.0;
 const INNER: f64 = 40.0;
 const OUTER: f64 = 95.0;
+/// What it all lies on.
+const PLATE: f64 = OUTER + 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -50,7 +54,7 @@ pub struct Menu {
 
 impl Menu {
     pub fn new(at: Point, tile: u32, screen: Vec2, scale: f64) -> Self {
-        let room = (OUTER + 10.0) * scale;
+        let room = (PLATE + 8.0) * scale;
         let keep = |v: f64, max: f32| v.clamp(room, (max as f64 - room).max(room));
         Self { at: Point::new(keep(at.x, screen.x), keep(at.y, screen.y)), tile, page: Page::Main, scale }
     }
@@ -136,12 +140,12 @@ impl Menu {
     /// The entry at a point: none for the middle, or its place in the ring.
     fn pick(&self, at: Point, count: usize) -> Option<Option<usize>> {
         let away = (at - self.at) / self.scale;
-        if away.hypot() <= CORE + 5.0 {
+        if away.hypot() < INNER {
             return Some(None);
         }
         let turn = (away.x.atan2(-away.y) + TAU + PI / count as f64) % TAU;
         let i = (turn / TAU * count as f64) as usize;
-        (INNER..=OUTER).contains(&away.hypot()).then_some(Some(i.min(count - 1)))
+        (INNER..=PLATE).contains(&away.hypot()).then_some(Some(i.min(count - 1)))
     }
 
     /// What a click at the mouse does. Nothing closes the menu.
@@ -160,10 +164,12 @@ impl Menu {
         let picked = self.pick(game.mouse_point(), ring.len());
         let step = TAU / ring.len() as f64;
         let paint = |e: &Entry, hover: bool| match e.does {
-            None => PANEL.with_alpha(0.75),
+            None => PANEL,
             Some(_) if hover => rgb(0x48484d),
-            Some(_) => RAISED.with_alpha(0.96),
+            Some(_) => RAISED,
         };
+        let plate = vello::kurbo::Rect::from_center_size(self.at, (2.0 * PLATE * s, 2.0 * PLATE * s));
+        painter.panel(plate, PLATE, s);
         for (i, entry) in ring.iter().enumerate() {
             let hover = picked == Some(Some(i));
             let middle = i as f64 * step - PI / 2.0;
@@ -180,8 +186,8 @@ impl Menu {
         // Attacking is what the menu is mostly for.
         let main = core.does.is_some() && self.page == Page::Main;
         let (color, ink) = match core.does {
-            _ if main => (INK, PANEL),
-            None => (PANEL, INK.with_alpha(0.25)),
+            _ if main => (if hover { rgb(0xc8c8cc) } else { INK }, PANEL),
+            None => (RAISED.with_alpha(0.5), INK.with_alpha(0.25)),
             Some(_) => (paint(&core, hover), core.color),
         };
         painter.disc(color, self.at, if hover { 32.0 } else { CORE } * s);
@@ -192,19 +198,29 @@ impl Menu {
             Some(None) => &core,
             None => return,
         };
-        let at = game.mouse_point();
-        let price = named.price.map(|p| format!("{} gold", short(p)));
-        let name_width = painter.width(&named.name, 14.0 * s);
-        let wide = name_width.max(price.as_ref().map_or(0.0, |p| painter.width(p, 12.0 * s)));
-        let tall = if price.is_some() { 48.0 } else { 32.0 } * s;
-        let corner = Point::new(at.x + 12.0 * s, at.y + 12.0 * s);
-        let tip = vello::kurbo::Rect::from_origin_size(corner, (wide + 24.0 * s, tall));
+        // Next to the menu, where it hides none of it.
+        let price = named.price.map(short);
+        let mut wide = painter.width(&named.name, 14.0 * s) + 24.0 * s;
+        if let Some(price) = &price {
+            wide += painter.width(price, 13.0 * s) + 28.0 * s;
+        }
+        let below = self.at.y + (PLATE + 8.0) * s;
+        let fits = below + 40.0 * s <= game.screen.y as f64;
+        let top = if fits { below } else { self.at.y - (PLATE + 40.0) * s };
+        let tip = vello::kurbo::Rect::from_origin_size((self.at.x - wide / 2.0, top), (wide, 32.0 * s));
         painter.panel(tip, 8.0, s);
-        let left = corner.x + 12.0 * s;
-        painter.strong(&named.name, 14.0 * s, (left, corner.y + 16.0 * s), LEFT, INK);
+        let ink = if named.does.is_some() { INK } else { MUTED };
+        painter.strong(&named.name, 14.0 * s, (tip.x0 + 12.0 * s, top + 16.0 * s), LEFT, ink);
         if let Some(price) = price {
-            let ink = if game.me().gold < named.price.unwrap_or(0) { HOSTILE } else { GOLD };
-            painter.text(&price, 12.0 * s, (left, corner.y + 34.0 * s), LEFT, ink);
+            let ink = match named.does {
+                _ if game.me().gold < named.price.unwrap_or(0) => HOSTILE,
+                Some(_) => GOLD,
+                None => MUTED,
+            };
+            let right = tip.x1 - 12.0 * s;
+            let coin = right - painter.width(&price, 13.0 * s) - 12.0 * s;
+            painter.icon(Icon::Coin, (coin, top + 16.0 * s), 6.0 * s, ink);
+            painter.text(&price, 13.0 * s, (right, top + 16.0 * s), RIGHT, ink);
         }
     }
 }

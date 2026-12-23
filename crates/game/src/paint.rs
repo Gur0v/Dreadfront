@@ -25,7 +25,7 @@ pub const PANEL: Color = rgb(0x19191b);
 pub const RAISED: Color = rgb(0x2b2b2e);
 pub const INK: Color = rgb(0xededed);
 pub const SOFT: Color = rgb(0xa1a1a6);
-pub const MUTED: Color = rgb(0x8c8c92);
+pub const MUTED: Color = rgb(0x919197);
 pub const OURS: Color = rgb(0x6db3f2);
 /// The same as an area under light text.
 pub const OURS_AREA: Color = rgb(0x2a69a8);
@@ -95,7 +95,7 @@ impl Icon {
     fn path(self) -> &'static str {
         match self {
             Icon::City => {
-                "M-.92 .86V-.08Q-.92 -.2 -.8 -.2H-.42V-.78Q-.42 -.9 -.3 -.9H.3Q.42 -.9 .42 -.78V.12H.8Q.92 .12 .92 .24V.86ZM-.24 -.64H-.07V-.44H-.24ZM.07 -.64H.24V-.44H.07ZM-.24 -.26H-.07V-.06H-.24ZM.07 -.26H.24V-.06H.07ZM-.24 .12H-.07V.32H-.24ZM.07 .12H.24V.32H.07ZM-.74 .04H-.57V.24H-.74ZM-.74 .42H-.57V.62H-.74ZM.58 .38H.75V.58H.58Z"
+                "M-.92 .86V-.2H-.44V-.9H.44V.1H.92V.86ZM-.3 -.66H-.06V-.4H-.3ZM.06 -.66H.3V-.4H.06ZM-.3 -.16H-.06V.1H-.3ZM.06 -.16H.3V.1H.06ZM-.8 .14H-.56V.4H-.8ZM.56 .4H.8V.66H.56Z"
             }
             Icon::Factory => {
                 "M-.92 .74V-.06L-.4 -.4V-.06L.12 -.4V-.06L.42 -.26L.5 -.9H.8L.92 .74Q.92 .86 .8 .86H-.8Q-.92 .86 -.92 .74ZM-.64 .24H-.4V.5H-.64ZM-.16 .24H.08V.5H-.16ZM.32 .24H.56V.5H.32Z"
@@ -113,7 +113,7 @@ impl Icon {
                 "M.851 -.931Q.836 -.634 .624 -.421L.158 .045L.172 .342L.002 .512L-.592 -.082L-.422 -.252L-.125 -.238L.341 -.704Q.554 -.916 .851 -.931ZM-.92 .8Q-.92 .66 -.8 .66H.8Q.92 .66 .92 .8V.92H-.92Z"
             }
             Icon::Warship => {
-                "M-.95 .24H.95L.74 .68Q.69 .78 .58 .78H-.62Q-.74 .78 -.78 .67ZM-.36 .1V-.2H-.2V-.5H-.07V-.88H.07V-.5H.22V-.2H.36V.1ZM.48 .1V-.14H.95V.01H.8V.1ZM-.48 .1V-.14H-.95V.01H-.8V.1Z"
+                "M-.95 .24H.95L.74 .68Q.69 .78 .58 .78H-.62Q-.74 .78 -.78 .67ZM-.36 .1V-.22H-.22V-.5H-.11V-.9H.11V-.5H.22V-.22H.36V.1ZM.54 .1V-.2H.95V.04H.8V.1ZM-.54 .1V-.2H-.95V.04H-.8V.1Z"
             }
             Icon::Atom => {
                 "M-.52 -.94H-.26V-.74H.26V-.94H.52V-.62L.24 -.4C.4 -.26 .48 -.08 .48 .1H-.48C-.48 -.08 -.4 -.26 -.24 -.4L-.52 -.62ZM-.47 .24H.47C.43 .52 .28 .77 0 .95C-.28 .77 -.43 .52 -.47 .24Z"
@@ -122,7 +122,7 @@ impl Icon {
                 "M-.62 -.95H-.32V-.76H.32V-.95H.62V-.66L.36 -.48C.6 -.32 .74 -.1 .74 .16C.74 .52 .44 .8 0 .95C-.44 .8 -.74 .52 -.74 .16C-.74 -.1 -.6 -.32 -.36 -.48L-.62 -.66ZM-.34 -.24V.5H-.14V.22H.14V.5H.34V-.24H.14V.04H-.14V-.24Z"
             }
             Icon::Mirv => {
-                "M-.3 -.95H.3Q.4 -.95 .4 -.85V-.6L.56 -.28H-.56L-.4 -.6V-.85Q-.4 -.95 -.3 -.95ZM-.21 .02L.21 .02L.24 .14L.08 .84Q0 .96 -.08 .84L-.24 .14ZM.237 .022L.621 -.149L.697 -.052L.836 .653Q.812 .795 .69 .718L.259 .144ZM-.621 -.149L-.237 .022L-.259 .144L-.69 .718Q-.812 .795 -.836 .653L-.697 -.052Z"
+                "M-.3 -.95H.3Q.4 -.95 .4 -.85V-.6L.56 -.28H-.56L-.4 -.6V-.85Q-.4 -.95 -.3 -.95ZM-.17 .02L.17 .02L.2 .14L.07 .84Q0 .96 -.07 .84L-.2 .14ZM.357 .022L.741 -.149L.817 -.052L.956 .653Q.932 .795 .81 .718L.379 .144ZM-.741 -.149L-.357 .022L-.379 .144L-.81 .718Q-.932 .795 -.956 .653L-.817 -.052Z"
             }
             Icon::Swords => {
                 "M.933 -.933L.757 -.573L-.212 .382L-.042 .552L-.17 .679L-.354 .495L-.537 .679Q-.523 .778 -.594 .849Q-.721 .948 -.834 .834Q-.948 .721 -.849 .594Q-.778 .523 -.679 .537L-.495 .354L-.679 .17L-.552 .042L-.382 .212L.573 -.757ZM-.933 -.933L-.573 -.757L-.085 -.255L-.255 -.085L-.757 -.573ZM.255 .085L.382 .212L.552 .042L.679 .17L.495 .354L.679 .537Q.778 .523 .849 .594Q.948 .721 .834 .834Q.721 .948 .594 .849Q.523 .778 .537 .679L.354 .495L.17 .679L.042 .552L.212 .382L.085 .255Z"
@@ -246,6 +246,16 @@ impl Painter {
         self.scene.stroke(&stroke, Affine::IDENTITY, color, None, shape);
     }
 
+    /// What follows is see-through, until [`Painter::end_fade`].
+    pub fn fade(&mut self, alpha: f64, area: Rect) {
+        let blend = vello::peniko::BlendMode::default();
+        self.scene.push_layer(Fill::NonZero, blend, alpha as f32, Affine::IDENTITY, &area);
+    }
+
+    pub fn end_fade(&mut self) {
+        self.scene.pop_layer();
+    }
+
     /// A panel that swallows clicks.
     pub fn panel(&mut self, rect: Rect, radius: f64, s: f64) {
         self.hits.push((rect, Action::Nothing));
@@ -354,10 +364,19 @@ impl Painter {
         }
     }
 
+    /// A small label with its middle at the point. Clicks go through it.
+    pub fn tag(&mut self, text: &str, size: f64, at: impl Into<Point>, color: Color, s: f64) {
+        let (at, wide) = (at.into(), self.width(text, size) + 12.0 * s);
+        let area = Rect::from_center_size(at, (wide, size + 8.0 * s));
+        self.fill(PANEL.with_alpha(0.92), &RoundedRect::from_rect(area, 4.0 * s));
+        self.strong(text, size, at, CENTER, color);
+    }
+
     /// A front line as on staff maps, with teeth pointing down.
     pub fn front(&mut self, color: Color, x: std::ops::Range<f64>, y: f64, s: f64) {
         self.fill(color, &Rect::new(x.start, y - s, x.end, y + s));
-        let mut at = x.start + 8.0 * s;
+        // As many as fit, with the same room at both ends.
+        let mut at = x.start + (x.end - x.start - 10.0 * s).max(0.0) % (24.0 * s) / 2.0;
         while at + 10.0 * s <= x.end {
             let mut tooth = BezPath::new();
             tooth.move_to((at, y));

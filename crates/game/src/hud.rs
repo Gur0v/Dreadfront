@@ -1,6 +1,6 @@
 //! The panels around the map.
 
-use sim::{Difficulty, Kind, Order, RENEW_TICKS, Role, TICKS_PER_SECOND, Weapon};
+use sim::{Difficulty, Kind, Order, Role, TICKS_PER_SECOND, Weapon};
 use vello::kurbo::{BezPath, Line, Point, Rect, RoundedRect};
 use vello::peniko::Color;
 
@@ -39,6 +39,12 @@ const RADIUS: f64 = 12.0;
 const INNER: f64 = RADIUS - GAP;
 /// The bottom panel: ten 44 pixel buttons, 4 apart.
 const WIDTH: f64 = 492.0;
+/// The height of the panel on the start screen.
+pub const TITLE: f64 = 176.0;
+/// The radius of the attack slider's knob.
+pub const KNOB: f64 = 8.0;
+/// The width of the alliance offers and the events.
+const EVENTS: f64 = 384.0;
 
 struct Hud<'a> {
     p: &'a mut Painter,
@@ -51,29 +57,32 @@ struct Hud<'a> {
 }
 
 pub fn draw(p: &mut Painter, game: &Game) {
-    // Small windows get small panels.
-    let s = game.scale.min(game.screen.x as f64 / (WIDTH + 2.0 * GAP));
+    let s = game.panel_scale();
     let (w, h) = (game.screen.x as f64 / s, game.screen.y as f64 / s);
     let mouse = Point::new(game.mouse.x as f64 / s, game.mouse.y as f64 / s);
     let mut hud = Hud { p, game, s, w, h, mouse };
     hud.alarm();
     let mut tip = None;
     let spawning = game.world.spawning();
+    // The top of what's in the middle at the bottom.
+    let mut top = h;
     if spawning {
-        hud.start();
+        top = hud.start();
     } else if game.me().alive() {
-        let (top, hovered) = hud.control();
-        hud.attacks(top);
+        let (control, hovered) = hud.control();
+        top = hud.attacks(control);
         tip = hovered.map(|(tool, key, x)| (tool, key, x, top));
     }
     hud.leaderboard();
-    hud.info();
-    hud.corner();
-    hud.events();
-    hud.messages();
-    if !spawning && !game.watching && (game.world.winner.is_some() || !game.me().alive()) {
-        hud.end();
+    if !spawning {
+        hud.corner();
     }
+    if let Some(since) = game.ended {
+        return hud.end(game.now - since);
+    }
+    hud.info();
+    hud.events(top);
+    hud.messages();
     if let Some((tool, key, x, top)) = tip {
         hud.tip(tool, key, x, top);
     }
@@ -112,7 +121,7 @@ impl Hud<'_> {
         if !main {
             self.frame(x, y, w, h, INK.with_alpha(0.08));
         }
-        self.button(x, y, w, h, action);
+        self.press((x, y, w, h), INNER, if main { BLACK } else { INK }, action);
         self.strong(name, 14.0, x + w / 2.0, y + h / 2.0, CENTER, ink);
     }
 
@@ -152,10 +161,23 @@ impl Hud<'_> {
 
     /// A clickable area; tells whether the mouse is on it.
     fn button(&mut self, x: f64, y: f64, w: f64, h: f64, action: Action) -> bool {
-        self.p.hits.push((self.rect(x, y, w, h), action));
+        self.press((x, y, w, h), INNER, INK, action)
+    }
+
+    /// The same with corners to match what it lies on, and the color that shows on it.
+    fn press(
+        &mut self,
+        (x, y, w, h): (f64, f64, f64, f64),
+        radius: f64,
+        shade: Color,
+        action: Action,
+    ) -> bool {
+        let area = self.rect(x, y, w, h);
+        self.p.hits.push((area, action));
         let over = self.over(x, y, w, h);
         if over {
-            self.block(x, y, w, h, INK.with_alpha(0.1));
+            let much = if self.game.pressing(action) { 0.22 } else { 0.1 };
+            self.p.fill(shade.with_alpha(much), &RoundedRect::from_rect(area, radius * self.s));
         }
         over
     }
@@ -173,17 +195,19 @@ impl Hud<'_> {
         let rate = (game.world.grown(id) - me.troops.min(game.world.grown(id))) * TICKS_PER_SECOND as u64;
         let grows = me.troops * 100 < max * 42;
         let tint = if grows { INK } else { MUTED };
-        self.block(x, row, 88.0, 24.0, RAISED);
-        self.text(&format!("+{}/s", troops(rate)), 13.0, x + 44.0, row + 12.0, CENTER, tint);
+        // As wide as two buttons.
+        const SIDE: f64 = 92.0;
+        self.block(x, row, SIDE, 24.0, RAISED);
+        self.text(&format!("+{}/s", troops(rate)), 13.0, x + SIDE / 2.0, row + 12.0, CENTER, tint);
 
-        let (bar, wide) = (x + 88.0 + GAP, right - x - 88.0 - 88.0 - 2.0 * GAP);
+        let (bar, wide) = (x + SIDE + 4.0, right - x - 2.0 * (SIDE + 4.0));
         let away = game.world.troops_away(ME) as f64;
         self.troop_bar(bar, row, wide, game.shown_troops / max as f64, away / max as f64, true);
         let count = format!("{} / {}", troops(me.troops), troops(max));
         self.strong(&count, 16.0, bar + wide / 2.0, row + 12.0, CENTER, INK);
 
-        self.block(right - 88.0, row, 88.0, 24.0, RAISED);
-        self.icon(Icon::Coin, right - 76.0, row + 12.0, 6.0, GOLD);
+        self.block(right - SIDE, row, SIDE, 24.0, RAISED);
+        self.icon(Icon::Coin, right - SIDE + 14.0, row + 12.0, 6.0, GOLD);
         self.text(&short(me.gold), 13.0, right - 8.0, row + 12.0, RIGHT, GOLD);
 
         let row = y + 52.0;
@@ -199,8 +223,10 @@ impl Hud<'_> {
             let tick = track + long * quarter as f64 / 4.0;
             self.p.fill(INK.with_alpha(0.35), &self.rect(tick - 0.5, row - 4.0, 1.0, 8.0));
         }
-        self.p.disc(INK, (knob * self.s, row * self.s), 8.0 * self.s);
-        self.p.hits.push((self.rect(track, row - 12.0, long, 24.0), Action::Slide));
+        let grip = (track - KNOB, row - 12.0, long + 2.0 * KNOB, 24.0);
+        let held = self.over(grip.0, grip.1, grip.2, grip.3) || game.pressing(Action::Slide);
+        self.p.disc(INK, (knob * self.s, row * self.s), if held { KNOB + 1.0 } else { KNOB } * self.s);
+        self.p.hits.push((self.rect(grip.0, grip.1, grip.2, grip.3), Action::Slide));
 
         let mut hovered = None;
         for (i, tool) in Tool::ALL.into_iter().enumerate() {
@@ -216,21 +242,36 @@ impl Hud<'_> {
             };
             let picked = game.tool == Some(tool);
             self.block(bx, by, size, tall, if picked { INK } else { RAISED });
-            if self.button(bx, by, size, tall, Action::Pick(tool)) {
+            let shade = if picked { BLACK } else { INK };
+            if self.press((bx, by, size, tall), INNER, shade, Action::Pick(tool)) {
                 hovered = Some((tool, i, bx + size / 2.0));
             }
-            let (ink, quiet) = if picked { (PANEL, PANEL) } else { (INK.with_alpha(fade), SOFT) };
-            self.icon(tool_icon(tool), bx + 22.0, by + 22.0, 10.0, ink);
-            self.text(&((i + 1) % 10).to_string(), 11.0, bx + 4.0, by + 8.0, LEFT, quiet);
+            let (ink, quiet) = if picked { (PANEL, PANEL) } else { (INK.with_alpha(fade), MUTED) };
+            self.icon(tool_icon(tool), bx + 22.0, by + 25.0, 9.0, ink);
+            self.text(&((i + 1) % 10).to_string(), 11.0, bx + 5.0, by + 9.0, LEFT, quiet);
             let owned = match tool {
                 Tool::Build(kind) => me.levels[kind as usize],
                 Tool::Warship => game.world.warships.iter().filter(|s| s.player == ME).count() as u32,
                 Tool::Nuke(_) => 0,
             };
             if locked {
-                self.icon(Icon::Lock, bx + 22.0, by + 42.0, 5.0, MUTED);
-            } else if owned > 0 {
-                self.text(&owned.to_string(), 12.0, bx + 22.0, by + 43.0, CENTER, ink);
+                self.icon(Icon::Lock, bx + 22.0, by + 43.0, 5.0, MUTED);
+            } else {
+                let price = short(tool.price(&game.world));
+                let ink = if picked {
+                    PANEL
+                } else if poor {
+                    MUTED
+                } else {
+                    SOFT
+                };
+                self.text(&price, 11.0, bx + 22.0, by + 43.0, CENTER, ink);
+            }
+            if owned > 0 {
+                let owned = owned.to_string();
+                let wide = self.p.width(&owned, 11.0) + 6.0;
+                self.block(bx + size - wide - 2.0, by + 2.0, wide, 14.0, OURS_AREA);
+                self.strong(&owned, 11.0, bx + size - wide / 2.0 - 2.0, by + 9.0, CENTER, INK);
             }
         }
         (y, hovered)
@@ -261,7 +302,8 @@ impl Hud<'_> {
     }
 
     /// Attacks and boats, two to a row above the control panel.
-    fn attacks(&mut self, bottom: f64) {
+    /// Returns the top edge.
+    fn attacks(&mut self, bottom: f64) -> f64 {
         let world = &self.game.world;
         let name = |p: u32| if p == tile::NOBODY { "Free land".into() } else { look::name(world, p, ME) };
         struct Row {
@@ -279,7 +321,7 @@ impl Hud<'_> {
             let count = troops(a.troops as u64);
             if a.target == ME {
                 let button = Some((Icon::Swords, Action::Strike(a.player)));
-                let text = name(a.player);
+                let text = format!("from {}", name(a.player));
                 rows.push(Row { count, text, color: HOSTILE, icon: Icon::Swords, go, button, faded: false });
             } else if a.player == ME {
                 let stop = Order::Retreat { player: ME, target: a.target };
@@ -299,37 +341,72 @@ impl Hud<'_> {
         for b in world.boats.iter().filter(|b| b.player == ME) {
             let back = Action::Order(Order::Recall { player: ME, boat: b.id });
             let count = troops(b.troops);
-            let text = format!("lands in {}s", b.path.len() as u32 / TICKS_PER_SECOND);
+            let seconds = b.path.len() as u32 / TICKS_PER_SECOND;
+            let text = if b.home { format!("back in {seconds}s") } else { format!("lands in {seconds}s") };
             let button = (!b.home).then_some((Icon::Cross, back));
             let go = Some(self.game.middle_of(b.at()));
             rows.push(Row { count, text, color: OURS, icon: Icon::Boat, go, button, faded: b.home });
         }
-        let shown = rows.len().min(8);
+        // Whoever attacks you comes first.
+        rows.sort_by_key(|r| r.color != HOSTILE);
+        let most = if self.h < 700.0 { 4 } else { 8 };
+        if rows.len() > most {
+            let text = format!("and {} more", rows.len() - most + 1);
+            rows.truncate(most - 1);
+            let (count, icon) = (String::new(), Icon::Swords);
+            rows.push(Row { count, text, color: SOFT, icon, go: None, button: None, faded: false });
+        }
+        let shown = rows.len();
+        let top = bottom - if shown > 0 { GAP + 32.0 * shown.div_ceil(2) as f64 - 4.0 } else { 0.0 };
         let left = (self.w - WIDTH) / 2.0;
-        for (i, row) in rows.into_iter().take(shown).enumerate() {
+        for (i, row) in rows.into_iter().enumerate() {
             let wide = (WIDTH - 4.0) / 2.0;
             let x = left + (i % 2) as f64 * (wide + 4.0);
-            let y = bottom - GAP - 32.0 * ((shown - 1) / 2 - i / 2) as f64 - 28.0;
+            // From the bottom up, so that a new one doesn't move the others.
+            let y = bottom - GAP - 32.0 * (i / 2) as f64 - 28.0;
             self.p.panel(self.rect(x, y, wide, 28.0), 8.0, self.s);
-            let fade = if row.faded { 0.5 } else { 1.0 };
+            let fade = if row.faded { 0.82 } else { 1.0 };
             if let Some(go) = row.go {
-                self.button(x, y, wide - 28.0, 28.0, Action::Go(go));
+                self.press((x, y, wide - 28.0, 28.0), 8.0, INK, Action::Go(go));
             }
             self.icon(row.icon, x + 16.0, y + 14.0, 7.0, row.color.with_alpha(fade));
             let count = self.p.width(&row.count, 13.0);
             self.strong(&row.count, 13.0, x + 32.0, y + 14.0, LEFT, row.color.with_alpha(fade));
             self.text(&row.text, 13.0, x + 40.0 + count, y + 14.0, LEFT, INK.with_alpha(fade));
             if let Some((icon, action)) = row.button {
-                self.button(x + wide - 28.0, y, 28.0, 28.0, action);
+                self.press((x + wide - 28.0, y, 28.0, 28.0), 8.0, INK, action);
                 self.icon(icon, x + wide - 14.0, y + 14.0, 6.0, SOFT);
             }
+        }
+        top
+    }
+
+    /// How wide the leaderboard is: narrow windows only have room for the land.
+    fn board(&self) -> f64 {
+        if self.w < 960.0 { 252.0 } else { 400.0 }
+    }
+
+    /// How wide the panel with the clock is. There's a button for a new game once this one is over.
+    fn clock(&self) -> f64 {
+        if self.game.watching { 296.0 } else { 176.0 }
+    }
+
+    /// The left and top of a panel at the top in the middle, or as near as the others let it.
+    fn lane(&self) -> (f64, f64) {
+        let left = 2.0 * GAP + if self.game.leaderboard { self.board() } else { 40.0 };
+        let middle = ((self.w - WIDTH) / 2.0).max(left);
+        // The clock is at the right.
+        if middle + WIDTH <= self.w - self.clock() - 2.0 * GAP {
+            (middle, GAP)
+        } else {
+            (middle.min(self.w - WIDTH - GAP), 2.0 * GAP + 40.0)
         }
     }
 
     fn leaderboard(&mut self) {
         let world = &self.game.world;
         self.panel(GAP, GAP, 40.0, 40.0);
-        self.button(GAP + 4.0, GAP + 4.0, 32.0, 32.0, Action::Leaderboard);
+        self.press((GAP + 4.0, GAP + 4.0, 32.0, 32.0), RADIUS - 4.0, INK, Action::Leaderboard);
         self.icon(Icon::Crown, GAP + 20.0, GAP + 20.0, 9.0, if self.game.leaderboard { INK } else { MUTED });
         if !self.game.leaderboard {
             return;
@@ -339,11 +416,12 @@ impl Hud<'_> {
         players.sort_by_key(|&p| std::cmp::Reverse((world.players[p as usize].tiles, std::cmp::Reverse(p))));
         let ranked = players.into_iter().enumerate().filter(|&(rank, p)| rank < 7 || p == ME);
         let rows: Vec<(usize, u32)> = ranked.collect();
-        let (left, top, wide) = (GAP, 2.0 * GAP + 40.0, 400.0);
+        let (left, top, wide) = (GAP, 2.0 * GAP + 40.0, self.board());
         self.panel(left, top, wide, 28.0 * (rows.len() + 1) as f64 + 2.0 * GAP);
-        let columns = [(left + 236.0, "Land"), (left + 308.0, "Gold"), (left + wide - 16.0, "Max troops")];
+        let columns = [(left + 236.0, "Land"), (left + 308.0, "Gold"), (left + 384.0, "Max troops")];
+        let columns = columns.into_iter().filter(|c| c.0 < left + wide);
         self.text("Player", 12.0, left + 64.0, top + 22.0, LEFT, MUTED);
-        for (x, title) in columns {
+        for (x, title) in columns.clone() {
             self.text(title, 12.0, x, top + 22.0, RIGHT, MUTED);
         }
         for (i, (rank, id)) in rows.into_iter().enumerate() {
@@ -366,7 +444,7 @@ impl Hud<'_> {
             let share = player.tiles as f64 / (world.land - world.fallout).max(1) as f64 * 100.0;
             let share = if share < 10.0 { format!("{share:.2}%") } else { format!("{share:.1}%") };
             let values = [share, short(player.gold), troops(world.max_troops(id))];
-            for (i, ((x, _), value)) in columns.into_iter().zip(values).enumerate() {
+            for (i, ((x, _), value)) in columns.clone().zip(values).enumerate() {
                 // The ranking goes by land.
                 self.text(&value, 13.0, x, middle, RIGHT, if i == 0 { INK } else { SOFT });
             }
@@ -376,13 +454,15 @@ impl Hud<'_> {
     /// Whose land the mouse is on.
     fn info(&mut self) {
         let world = &self.game.world;
-        let hovered = self.game.hover().map(|t| world.owner(t)).filter(|&p| p != tile::NOBODY);
-        let Some(id) = hovered.or(self.game.pinned).filter(|&p| world.is_player(p)) else { return };
-        let (player, x) = (&world.players[id as usize], (self.w - 598.0) / 2.0);
-        self.panel(x, GAP, 598.0, 72.0);
-        self.block(x + 16.0, GAP + 12.0, 12.0, 12.0, look::color(world, id));
+        let pointed = self.game.pointed.map(|p| p.0);
+        let Some(id) = pointed.or(self.game.pinned).filter(|&p| world.is_player(p)) else { return };
+        let (player, (x, top)) = (&world.players[id as usize], self.lane());
+        self.panel(x, top, WIDTH, 72.0);
+        let (row, right) = (top + 20.0, x + WIDTH - 16.0);
+        self.block(x + 16.0, row - 6.0, 12.0, 12.0, look::color(world, id));
         let ink = if world.allied(id, ME) { ALLIED } else { INK };
-        self.strong(&look::name(world, id, ME), 16.0, x + 40.0, GAP + 18.0, LEFT, ink);
+        let name = look::name(world, id, ME);
+        self.strong(&name, 16.0, x + 36.0, row, LEFT, ink);
         let role = match player.role {
             Role::Human => "Player",
             Role::Nation => "Nation",
@@ -400,134 +480,170 @@ impl Hud<'_> {
             _ => ", friendly".into(),
         };
         let traitor = if world.is_traitor(id) { ", traitor" } else { "" };
-        self.text(&format!("{role}{feeling}{traitor}"), 12.0, x + 40.0, GAP + 37.0, LEFT, SOFT);
-        self.icon(Icon::Coin, x + 46.0, GAP + 56.0, 6.0, GOLD);
-        self.text(&short(player.gold), 13.0, x + 58.0, GAP + 56.0, LEFT, GOLD);
+        let after = x + 44.0 + self.p.width(&name, 16.0);
+        self.text(&format!("{role}{feeling}{traitor}"), 13.0, after, row + 1.0, LEFT, SOFT);
+        let gold = short(player.gold);
+        self.text(&gold, 13.0, right, row, RIGHT, GOLD);
+        let coin = right - self.p.width(&gold, 13.0) - 12.0;
+        self.icon(Icon::Coin, coin, row, 6.0, GOLD);
         let away = world.troops_away(id);
         if away > 0 {
-            let ink = if id == ME { OURS } else { HOSTILE };
-            self.icon(Icon::Swords, x + 118.0, GAP + 56.0, 6.0, ink);
-            self.text(&troops(away), 13.0, x + 130.0, GAP + 56.0, LEFT, ink);
+            let (ink, away) = (if id == ME { OURS } else { HOSTILE }, troops(away));
+            self.text(&away, 13.0, coin - 20.0, row, RIGHT, ink);
+            let swords = coin - 32.0 - self.p.width(&away, 13.0);
+            self.icon(Icon::Swords, swords, row, 6.0, ink);
         }
-        let max = world.max_troops(id);
-        self.troop_bar(x + 200.0, GAP + 24.0, 144.0, player.troops as f64 / max as f64, 0.0, id == ME);
+        let (row, max) = (top + 48.0, world.max_troops(id));
+        self.troop_bar(x + 16.0, row - 12.0, 184.0, player.troops as f64 / max as f64, 0.0, id == ME);
         let count = format!("{} / {}", troops(player.troops), troops(max));
-        self.text(&count, 13.0, x + 272.0, GAP + 36.0, CENTER, INK);
+        self.text(&count, 13.0, x + 108.0, row, CENTER, INK);
         for (i, kind) in Kind::ALL.into_iter().enumerate() {
-            let (bx, n) = (x + 356.0 + 38.0 * i as f64, player.levels[kind as usize]);
-            let fade = if n > 0 { 1.0 } else { 0.35 };
-            self.icon(kind_icon(kind), bx + 16.0, GAP + 26.0, 8.0, INK.with_alpha(fade));
-            self.text(&n.to_string(), 12.0, bx + 16.0, GAP + 48.0, CENTER, INK.with_alpha(fade));
+            let (bx, n) = (x + 214.0 + 44.0 * i as f64, player.levels[kind as usize]);
+            let ink = INK.with_alpha(if n > 0 { 1.0 } else { 0.5 });
+            self.icon(kind_icon(kind), bx + 8.0, row, 8.0, ink);
+            self.text(&n.to_string(), 13.0, bx + 20.0, row, LEFT, ink);
         }
     }
 
     /// The clock and the speed, top right.
     fn corner(&mut self) {
         let x = self.w - 176.0 - GAP;
-        self.panel(x, GAP, 176.0, 40.0);
+        self.panel(self.w - self.clock() - GAP, GAP, self.clock(), 40.0);
+        if self.game.watching {
+            self.choice((x - 112.0, GAP + 6.0, 112.0, 28.0), true, "New game", Action::NewGame);
+        }
         let seconds = self.game.world.tick / TICKS_PER_SECOND;
         let clock = format!("{:02}:{:02}", seconds / 60, seconds % 60);
         let middle = GAP + 20.0;
         self.strong(&clock, 16.0, x + 16.0, middle, LEFT, INK);
-        self.button(x + 92.0, GAP + 4.0, 40.0, 32.0, Action::Speed);
-        self.text(&format!("{}x", SPEEDS[self.game.speed]), 14.0, x + 112.0, middle, CENTER, SOFT);
-        self.button(x + 136.0, GAP + 4.0, 36.0, 32.0, Action::Pause);
+        self.press((x + 88.0, GAP + 4.0, 40.0, 32.0), RADIUS - 4.0, INK, Action::Speed);
+        self.text(&format!("{}x", SPEEDS[self.game.speed]), 14.0, x + 108.0, middle, CENTER, SOFT);
+        self.press((x + 132.0, GAP + 4.0, 40.0, 32.0), RADIUS - 4.0, INK, Action::Pause);
         let icon = if self.game.paused { Icon::Play } else { Icon::Pause };
-        self.icon(icon, x + 154.0, middle, 8.0, INK);
+        self.icon(icon, x + 152.0, middle, 8.0, INK);
     }
 
     /// Alliance offers and what happened lately, bottom right.
-    fn events(&mut self) {
+    fn events(&mut self, above: f64) {
         let world = &self.game.world;
-        let (wide, x) = (384.0, self.w - 384.0 - GAP);
-        let mut y = self.h - GAP;
-        let mut cards = Vec::new();
-        for r in world.requests.iter().filter(|r| r.to == ME) {
-            let text = format!("{} wants an alliance", look::name(world, r.from, ME));
-            let no = Some(Order::Refuse { player: ME, from: r.from });
-            cards.push((text, r.from, no, r.expires - world.tick));
-        }
-        for ally in world.allies(ME) {
-            let alliance = world.alliance(ME, ally).expect("allied");
-            let left = alliance.ends - world.tick;
-            if left <= RENEW_TICKS && !alliance.extend[(ME > ally) as usize] {
-                let text = format!("Extend alliance with {}?", look::name(world, ally, ME));
-                cards.push((text, ally, None, left));
-            }
-        }
-        for (text, who, no, left) in cards.into_iter().take(4) {
-            y -= 76.0;
-            self.panel(x, y, wide, 76.0);
+        let (wide, x) = (EVENTS, self.w - EVENTS - GAP);
+        let beside = self.w >= WIDTH + 2.0 * (EVENTS + 2.0 * GAP);
+        let mut y = if beside { self.h } else { above } - GAP;
+        let messages = self.game.toast.is_some() || self.headline().is_some();
+        let highest = self.lane().1 + if messages { 184.0 } else { 80.0 };
+        // Right after one comes or goes, a click could hit the wrong one.
+        let settled = self.game.now - self.game.cards.1 > 0.3;
+        let offers = self.game.offers();
+        let fit = (((y - highest) / (80.0 + GAP)) as usize).min(4);
+        for &(who, new, left) in offers.iter().take(fit) {
+            y -= 80.0;
+            self.panel(x, y, wide, 80.0);
+            let name = look::name(world, who, ME);
+            let text = if new {
+                format!("{name} wants an alliance")
+            } else {
+                format!("Extend alliance with {name}?")
+            };
             self.strong(&text, 14.0, x + 16.0, y + 20.0, LEFT, INK);
             // How long the offer stands.
             let seconds = format!("{}s", left.div_ceil(TICKS_PER_SECOND));
             self.text(&seconds, 12.0, x + wide - 16.0, y + 20.0, RIGHT, MUTED);
-            let yes = Action::Order(Order::Ally { player: ME, with: who });
-            let name = if no.is_some() { "Accept" } else { "Extend" };
-            self.choice((x + 16.0, y + 36.0, 96.0, 28.0), true, name, yes);
-            if let Some(no) = no {
-                self.choice((x + 120.0, y + 36.0, 96.0, 28.0), false, "Refuse", Action::Order(no));
+            let act = |order| if settled { Action::Order(order) } else { Action::Nothing };
+            let yes = act(Order::Ally { player: ME, with: who });
+            self.choice((x + 16.0, y + 36.0, 96.0, 28.0), true, if new { "Accept" } else { "Extend" }, yes);
+            if new {
+                let no = act(Order::Refuse { player: ME, from: who });
+                self.choice((x + 120.0, y + 36.0, 96.0, 28.0), false, "Refuse", no);
             }
             y -= GAP;
         }
+        if offers.len() > fit {
+            y -= 24.0;
+            self.block(x, y, wide, 24.0, PANEL.with_alpha(0.95));
+            let text = format!("{} more alliances to answer", offers.len() - fit);
+            self.text(&text, 14.0, x + 16.0, y + 12.0, LEFT, INK);
+            y -= 4.0;
+        }
+        // A new line pushes the others up.
+        let push = self.game.log.front().map_or(1.0, |l| ((self.game.now - l.born) / 0.14).min(1.0));
+        y += 28.0 * (1.0 - push);
         for line in self.game.log.iter().take(6) {
             let age = self.game.now - line.born;
             let fade = (age / 0.14).min(1.0).min((8.0 - age) / 0.2).max(0.0) as f32;
+            if y - 28.0 < highest {
+                break;
+            }
             y -= 28.0;
-            self.block(x, y, wide, 24.0, PANEL.with_alpha(0.85 * fade));
-            let rise = 8.0 * (1.0 - fade as f64);
-            self.text(&line.text, 14.0, x + 12.0, y + 12.0 + rise, LEFT, line.color.with_alpha(fade));
+            self.block(x, y, wide, 24.0, PANEL.with_alpha(0.95 * fade));
+            self.text(&line.text, 14.0, x + 16.0, y + 12.0, LEFT, line.color.with_alpha(fade));
+        }
+    }
+
+    /// What matters most right now.
+    fn headline(&self) -> Option<&'static str> {
+        if self.game.paused {
+            Some("Paused")
+        } else if self.game.world.immune() && self.game.me().alive() {
+            Some("Nobody but tribes can be attacked yet")
+        } else {
+            None
         }
     }
 
     fn messages(&mut self) {
-        let world = &self.game.world;
-        let (x, y) = (self.w / 2.0, self.h * 0.15);
-        let line = if world.spawning() {
-            Some("Choose where to start")
-        } else if self.game.paused {
-            Some("Paused")
-        } else if world.immune() && self.game.me().alive() {
-            Some("Nobody but tribes can be attacked yet")
-        } else {
-            None
-        };
-        if let Some(line) = line {
+        // Under the panel of whoever the mouse is on.
+        let (x, y) = self.lane();
+        let (x, y) = (x + WIDTH / 2.0, y + 72.0 + GAP + 20.0);
+        if let Some(line) = self.headline() {
             let wide = self.p.width(line, 20.0) + 32.0;
             self.p.panel(self.rect(x - wide / 2.0, y - 20.0, wide, 40.0), RADIUS, self.s);
             self.strong(line, 20.0, x, y, CENTER, INK);
         }
-        if let Some((toast, _)) = self.game.toast {
+        if let Some((toast, born)) = self.game.toast {
             let wide = self.p.width(toast, 14.0) + 32.0;
-            let y = y + 48.0;
-            self.p.panel(self.rect(x - wide / 2.0, y - 16.0, wide, 32.0), 8.0, self.s);
+            let (y, age) = (y + 48.0, self.game.now - born);
+            let area = self.rect(x - wide / 2.0, y - 16.0, wide, 32.0);
+            self.p.fade((age / 0.14).min((2.0 - age) / 0.2).clamp(0.0, 1.0), area.inflate(16.0, 16.0));
+            self.p.panel(area, 8.0, self.s);
             self.text(toast, 14.0, x, y, CENTER, HOSTILE);
+            self.p.end_fade();
         }
     }
 
-    /// How strong the nations are, chosen before the start.
-    fn start(&mut self) {
-        let (x, y) = ((self.w - WIDTH) / 2.0, self.h - 80.0 - GAP);
-        self.panel(x, y, WIDTH, 80.0);
-        self.text("How strong the nations are", 13.0, x + 12.0, y + 20.0, LEFT, SOFT);
+    /// The title, as in the corner of a map sheet, and how strong the nations are. Returns the
+    /// top edge.
+    fn start(&mut self) -> f64 {
+        let (x, y) = ((self.w - WIDTH) / 2.0, self.h - TITLE - GAP);
+        self.panel(x, y, WIDTH, TITLE);
+        let (left, right, s) = (x + 24.0, x + WIDTH - 24.0, self.s);
+        self.strong("Dreadfront", 32.0, left, y + 36.0, LEFT, INK);
+        self.strong("Click the map to start", 16.0, right, y + 42.0, RIGHT, INK);
+        self.p.front(OURS, left * s..right * s, (y + 68.0) * s, s);
+        self.text("How strong the nations are", 13.0, left, y + 96.0, LEFT, SOFT);
         let names = ["Easy", "Medium", "Hard", "Impossible"];
+        let wide = (right - left - 3.0 * GAP) / 4.0;
         for (i, (difficulty, name)) in Difficulty::ALL.into_iter().zip(names).enumerate() {
             let picked = self.game.world.difficulty == difficulty;
-            let bx = x + GAP + 120.0 * i as f64;
-            self.choice((bx, y + 36.0, 116.0, 36.0), picked, name, Action::Difficulty(difficulty));
+            let bx = left + (wide + GAP) * i as f64;
+            self.choice((bx, y + 112.0, wide, 40.0), picked, name, Action::Difficulty(difficulty));
         }
+        y
     }
 
     fn alarm(&mut self) {
         let Some((color, since)) = self.game.alarm else { return };
         let t = (self.game.now - since) / 1.6;
         let bright = (0.5 - 0.5 * (t * std::f64::consts::TAU).cos()) as f32;
-        let frame = self.rect(0.0, 0.0, self.w, self.h).inset(-8.5 * self.s);
-        self.p.stroke(17.0 * self.s, color.with_alpha(bright * 0.8), &frame);
+        let frame = self.rect(0.0, 0.0, self.w, self.h).inset(-4.0 * self.s);
+        self.p.stroke(8.0 * self.s, color.with_alpha(bright * 0.8), &frame);
     }
 
-    fn end(&mut self) {
+    fn end(&mut self, age: f64) {
         let world = &self.game.world;
+        let all = self.rect(0.0, 0.0, self.w, self.h);
+        self.p.fade((age / 0.18).clamp(0.0, 1.0), all);
+        self.p.fill(BLACK.with_alpha(0.55), &all);
+        self.p.hits.push((all, Action::Nothing));
         let title = match world.winner {
             Some(ME) => "Victory".into(),
             Some(winner) => format!("{} won", look::name(world, winner, ME)),
@@ -540,19 +656,26 @@ impl Hud<'_> {
         let size = (40.0 * (right - left) / self.p.width(&title, 40.0)).min(40.0);
         self.strong(&title, size, left, y + 48.0, LEFT, INK);
         // The front line, as far across as the land you hold.
-        let share = self.game.me().tiles as f64 / world.land.max(1) as f64;
+        let share = self.game.me().tiles as f64 / (world.land - world.fallout).max(1) as f64;
         let (s, line) = (self.s, y + 88.0);
         self.p.fill(INK.with_alpha(0.16), &self.rect(left, line - 1.0, right - left, 2.0));
-        self.p.front(OURS, left * s..(left + (right - left) * share) * s, line * s, s);
+        if self.game.me().alive() {
+            self.p.front(OURS, left * s..(left + (right - left) * share) * s, line * s, s);
+            let percent = format!("{:.1}%", share * 100.0);
+            let after = left + self.p.width(&percent, 14.0) + 8.0;
+            self.strong(&percent, 14.0, left, y + 116.0, LEFT, OURS);
+            self.text("of the land is yours", 14.0, after, y + 116.0, LEFT, SOFT);
+        } else {
+            self.text("You hold no land", 14.0, left, y + 116.0, LEFT, SOFT);
+        }
         let seconds = world.tick / TICKS_PER_SECOND;
-        let percent = format!("{:.1}%", share * 100.0);
-        let after = left + self.p.width(&percent, 14.0) + 8.0;
-        self.strong(&percent, 14.0, left, y + 116.0, LEFT, OURS);
-        self.text("of the land is yours", 14.0, after, y + 116.0, LEFT, SOFT);
         self.text(&format!("{:02}:{:02}", seconds / 60, seconds % 60), 14.0, right, y + 116.0, RIGHT, SOFT);
         let watch = if self.game.me().alive() { "Keep playing" } else { "Watch" };
         let half = (right - left - GAP) / 2.0;
-        self.choice((left, y + 144.0, half, 40.0), true, "New game", Action::NewGame);
-        self.choice((left + half + GAP, y + 144.0, half, 40.0), false, watch, Action::Watch);
+        // It can come up under a click that was meant for the map.
+        let act = |action| if age > 0.4 { action } else { Action::Nothing };
+        self.choice((left, y + 144.0, half, 40.0), true, "New game", act(Action::NewGame));
+        self.choice((left + half + GAP, y + 144.0, half, 40.0), false, watch, act(Action::Watch));
+        self.p.end_fade();
     }
 }

@@ -19,7 +19,7 @@ use vello::peniko::Color;
 use vello::{AaConfig, AaSupport, RenderParams, RendererOptions};
 use wgpu::CurrentSurfaceTexture as Frame;
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::PhysicalKey;
@@ -151,8 +151,10 @@ impl App {
 }
 
 async fn open(event_loop: &ActiveEventLoop) -> Gpu {
-    let attributes =
-        Window::default_attributes().with_title("Dreadfront").with_inner_size(PhysicalSize::new(1600, 900));
+    let attributes = Window::default_attributes()
+        .with_title("Dreadfront")
+        .with_inner_size(PhysicalSize::new(1600, 900))
+        .with_min_inner_size(LogicalSize::new(768, 560));
     let window = Arc::new(event_loop.create_window(attributes).expect("a window"));
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(
         event_loop.owned_display_handle(),
