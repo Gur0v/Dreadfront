@@ -6,8 +6,25 @@ A real-time strategy game about swallowing the map. Native desktop, written in R
 cargo run --release
 ```
 
-Click free land to spawn, then click land next to yours to push into it. Drag to pan, scroll to zoom.
-Your troops and land are in the window title.
+Pick how strong the nations are, click where to start, then own 80% of the land.
+
+| Control | What it does |
+|---|---|
+| Left click | Attack the land you click, by boat if it's across water |
+| Right click | The round menu: attack, build, boats, alliances, nukes |
+| Drag, scroll | Pan, zoom at the mouse; also `WASD` or arrows, `Q` and `E` |
+| Slider, `Shift`+scroll, `T` and `Y` | How much of your army each attack sends |
+| `1` to `0` | City, factory, port, defence post, silo, SAM, warship, atom bomb, hydrogen bomb, MIRV |
+| Building near one of the same kind | Adds a level to it; hold `H` to build a new one |
+| `U` | Flip a nuke's arc |
+| Click a warship, then the sea | Move it; `X` picks all of them |
+| `B`, `G` | Send a boat, attack |
+| `K`, `L`, `N` | Offer an alliance, break it, mark a target |
+| `J`, `O` | Give a third of your troops or gold |
+| `Shift`+`R` | Strike back at the last attacker |
+| `C`, `Space` | Go home, show who's friend or foe |
+| `P`, `,` and `.` | Pause, slower, faster |
+| `Esc` | Put away the tool, the menu, the ships |
 
 You need `rustup` (it fetches the pinned nightly), a C++ compiler, a Vulkan, Metal or DX12 GPU and, on x86, a CPU with AVX2.
 The first build is slow because it also builds the shader compiler.
@@ -15,9 +32,9 @@ The first build is slow because it also builds the shader compiler.
 | Crate | What it is |
 |---|---|
 | `tile` | How one map tile is packed into a `u32`, shared by the CPU and the GPU |
-| `sim` | The deterministic game rules: integers only, no dependencies |
+| `sim` | The deterministic game rules, nations and tribes, with no other dependencies |
 | `shaders` | GPU code, compiled from Rust with rust-gpu |
-| `game` | The window, input and renderer (winit + wgpu) |
+| `game` | The window, input and renderer (winit + wgpu), and the HUD (Vello) |
 
 Tests: `cargo test --workspace`. Commits follow [Conventional Commits](https://www.conventionalcommits.org).
 

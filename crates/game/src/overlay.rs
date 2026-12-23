@@ -1,0 +1,520 @@
+//! Everything on the map itself: buildings, ships, trains, nukes, names and front lines.
+
+use std::f64::consts::{PI, TAU};
+
+use sim::{Kind, POST_RADIUS, RAIL_RADIUS, Role, Weapon, World, arc, sam_range};
+use spirv_std::glam::Vec2;
+use vello::kurbo::{BezPath, Circle, Point, Rect, Shape};
+use vello::peniko::Color;
+
+use crate::game::{Game, ME, Tool};
+use crate::hud::kind_icon;
+use crate::look;
+use crate::paint::{BLACK, CENTER, GOLD, GREEN, Icon, LIGHT, Painter, RED, WHITE, rgb, short, troops};
+
+/// A shape with `sides` corners, one of them at the top; 0 for a circle.
+fn badge(at: Point, radius: f64, sides: u32) -> BezPath {
+    if sides == 0 {
+        return Circle::new(at, radius).to_path(0.1);
+    }
+    let turn = if sides.is_multiple_of(2) { PI / sides as f64 } else { 0.0 };
+    let mut path = BezPath::new();
+    for i in 0..sides {
+        let angle = i as f64 * TAU / sides as f64 - PI / 2.0 + turn;
+        let corner = at + vello::kurbo::Vec2::new(angle.cos(), angle.sin()) * radius;
+        if i == 0 { path.move_to(corner) } else { path.line_to(corner) }
+    }
+    path.close_path();
+    path
+}
+
+/// The badge's corners, and its size next to a city's.
+fn shape(kind: Kind) -> (u32, f64) {
+    match kind {
+        Kind::City => (0, 1.0),
+        Kind::Port => (5, 1.08),
+        Kind::Factory => (6, 1.08),
+        Kind::Post => (8, 1.0),
+        Kind::Sam => (4, 1.2),
+        Kind::Silo => (3, 1.4),
+    }
+}
+
+struct Map<'a> {
+    p: &'a mut Painter,
+    game: &'a Game,
+    world: &'a World,
+    zoom: f64,
+    s: f64,
+    screen: Rect,
+}
+
+pub fn draw(p: &mut Painter, game: &Game) {
+    let screen = Rect::new(0.0, 0.0, game.screen.x as f64, game.screen.y as f64);
+    let mut map = Map { p, game, world: &game.world, zoom: game.zoom as f64, s: game.scale, screen };
+    map.rails();
+    map.boats();
+    map.warships();
+    map.buildings();
+    map.ranges();
+    map.nukes();
+    map.blasts();
+    map.names();
+    map.fronts();
+    map.floats();
+    map.ghost();
+}
+
+impl Map<'_> {
+    fn at(&self, tile: u32) -> Point {
+        self.game.pixel_of(self.game.middle_of(tile))
+    }
+
+    fn visible(&self, at: Point, margin: f64) -> bool {
+        self.screen.inflate(margin, margin).contains(at)
+    }
+
+    /// The outline of tiles as one line; every `skip`th tile is enough from afar.
+    fn line(&self, tiles: impl Iterator<Item = u32>) -> BezPath {
+        let skip = (1.5 / self.zoom).ceil() as usize;
+        let mut path = BezPath::new();
+        let mut last = None;
+        for (i, tile) in tiles.enumerate() {
+            last = Some(tile);
+            if i == 0 {
+                path.move_to(self.at(tile));
+            } else if i.is_multiple_of(skip) {
+                path.line_to(self.at(tile));
+                last = None;
+            }
+        }
+        if let Some(tile) = last {
+            path.line_to(self.at(tile));
+        }
+        path
+    }
+
+    fn rails(&mut self) {
+        let fade = ((self.zoom - 1.5) / 1.5).clamp(0.0, 1.0) as f32;
+        if fade > 0.0 {
+            for rail in &self.world.rails {
+                let ends = [self.at(rail.a), self.at(rail.b)];
+                if !ends.iter().any(|&e| self.visible(e, 100.0 * self.zoom)) {
+                    continue;
+                }
+                let line = self.line(rail.track.iter().copied());
+                self.p.stroke(0.9 * self.zoom, rgb(0x57534e).with_alpha(0.7 * fade), &line);
+                let ties = self.zoom.max(2.0);
+                self.p.dashes(0.5 * self.zoom, ties, 0.0, rgb(0xd6d3d1).with_alpha(0.8 * fade), &line);
+            }
+        }
+        for train in &self.world.trains {
+            let color = look::dark(self.world, train.player);
+            for car in 0..5usize {
+                let Some(step) = train.step.checked_sub(car * 3) else { break };
+                let at = self.at(train.path[step]);
+                if self.visible(at, 10.0) {
+                    let r = if car == 0 { 1.7 } else { 1.3 } * self.zoom;
+                    self.p.fill(BLACK.with_alpha(0.8), &Circle::new(at, r));
+                    self.p.fill(if car == 0 { WHITE } else { color }, &Circle::new(at, r * 0.7));
+                }
+            }
+        }
+    }
+
+    fn ship(&mut self, at: Point, tiles: f64, icon: Icon, color: Color) {
+        let size = tiles / 2.0 * self.zoom;
+        if self.visible(at, size) {
+            self.p.icon(icon, at, size * 1.35, BLACK.with_alpha(0.85));
+            self.p.icon(icon, at, size, color);
+        }
+    }
+
+    fn boats(&mut self) {
+        for ship in &self.world.trade {
+            self.ship(self.at(ship.at()), 5.0, Icon::Boat, look::color(self.world, ship.player));
+        }
+        for boat in &self.world.boats {
+            let color = look::color(self.world, boat.player);
+            let way = self.line(boat.path.iter().rev().copied());
+            if boat.player == ME {
+                self.p.stroke(self.zoom.max(1.0), color.with_alpha(0.588), &way);
+                let (to, turn) = (self.at(boat.path[0]), self.game.now * 20.0);
+                self.p.dashes(
+                    2.0 * self.s,
+                    6.0 * self.s,
+                    turn,
+                    rgb(0xef4444),
+                    &Circle::new(to, 15.0 * self.s),
+                );
+                self.p.dashes(
+                    2.0 * self.s,
+                    6.0 * self.s,
+                    -turn,
+                    rgb(0xef4444),
+                    &Circle::new(to, 9.0 * self.s),
+                );
+            }
+            let at = self.at(boat.at());
+            self.ship(at, 5.0, Icon::Boat, color);
+            if self.zoom > 2.0 && self.visible(at, 0.0) {
+                let size = (2.2 * self.zoom).clamp(9.0, 16.0) * self.s;
+                let below = (at.x, at.y + 3.5 * self.zoom + size / 2.0);
+                self.p.outlined(&troops(boat.troops), size, below, CENTER, WHITE, Some((1.5, BLACK)));
+            }
+        }
+    }
+
+    fn warships(&mut self) {
+        for ship in &self.world.warships {
+            let at = self.at(ship.at);
+            let picked = self.game.fleet.contains(&ship.id);
+            let color =
+                if ship.prey.is_some() { rgb(0xef4444) } else { look::color(self.world, ship.player) };
+            self.ship(at, 11.0, Icon::Warship, color);
+            if picked {
+                let ring = Circle::new(at, (7.0 * self.zoom).max(12.0));
+                self.p.dashes(2.0 * self.s, 6.0 * self.s, self.game.now * 15.0, WHITE, &ring);
+            }
+            let health = ship.health / ship.max_health();
+            if health < 1.0 && self.zoom > 1.0 {
+                self.meter((at.x, at.y - 6.0 * self.zoom), 11.0, health);
+            }
+            for i in 0..ship.stripes {
+                let x = at.x + (i as f64 - 1.0) * 2.5 * self.zoom;
+                self.p.disc(GOLD, (x, at.y + 6.0 * self.zoom), self.zoom);
+            }
+        }
+        for shell in &self.world.shells {
+            let flown = (self.world.tick - shell.fired) as f64 + self.game.partial();
+            let t = (flown / (shell.lands - shell.fired) as f64).min(1.0);
+            let at = self.at(shell.from).lerp(self.at(shell.to), t);
+            self.p.disc(BLACK, at, (0.7 * self.zoom).max(1.5));
+        }
+    }
+
+    /// A bar that goes from red to green, its width in tiles.
+    fn meter(&mut self, at: (f64, f64), width: f64, full: f64) {
+        let (w, h) = (width * self.zoom, (1.5 * self.zoom).clamp(3.0, 8.0));
+        let frame = Rect::new(at.0 - w / 2.0, at.1 - h / 2.0, at.0 + w / 2.0, at.1 + h / 2.0);
+        let color = [0xef4444, 0xf97316, 0xfacc15, 0x4ade80][((full * 4.0) as usize).min(3)];
+        self.p.fill(BLACK, &frame);
+        let inner = frame.inset(-1.0);
+        self.p.fill(rgb(color), &Rect { x1: inner.x0 + inner.width() * full.clamp(0.0, 1.0), ..inner });
+    }
+
+    fn buildings(&mut self) {
+        // The size of a badge's box: it grows with the map, except in the middle.
+        let box_ = match self.zoom {
+            z if z < 1.2 => 0.0,
+            z if z < 3.0 => 20.0 * z,
+            z if z < 7.0 => 60.0,
+            z => 60.0 * z / 7.0,
+        };
+        let pointed = match self.game.under_mouse() {
+            Some(crate::game::Action::Pick(Tool::Build(kind))) => Some(kind),
+            _ => None,
+        };
+        for b in &self.world.buildings {
+            let at = self.at(b.at);
+            if !self.visible(at, 60.0) {
+                continue;
+            }
+            let owner = self.world.owner(b.at);
+            let fade = if pointed.is_some_and(|k| k != b.kind) { 0.3 } else { 1.0 };
+            let ready = b.done <= self.world.tick;
+            let color = if ready { look::dark(self.world, owner) } else { rgb(0xc6c6c6) }.with_alpha(fade);
+            if box_ == 0.0 {
+                let r = 3.0 + 3.0 * self.zoom;
+                self.p.disc(rgb(0x111111).with_alpha(fade), at, r * self.s);
+                self.p.disc(color, at, (r - 1.5) * self.s);
+                continue;
+            }
+            let (sides, scale) = shape(b.kind);
+            let r = box_ * 0.3 * self.s * scale;
+            let badge = badge(at, r, sides);
+            self.p.fill(color, &badge);
+            let rim = if pointed == Some(b.kind) { WHITE } else { rgb(0x111111).with_alpha(fade) };
+            self.p.stroke(r * 0.12, rim, &badge);
+            let low = if sides == 3 { r * 0.12 } else { 0.0 };
+            self.p.icon(
+                kind_icon(b.kind),
+                (at.x, at.y + low),
+                r * 0.5 / scale.sqrt(),
+                WHITE.with_alpha(fade),
+            );
+            if b.level > 1 {
+                let level = b.level.to_string();
+                let above = (at.x, at.y - r - 6.0 * self.s);
+                self.p.outlined(&level, 14.0 * self.s, above, CENTER, WHITE, Some((1.5, BLACK)));
+            }
+            let part = |left: u32, whole: u32| 1.0 - left as f64 / whole as f64;
+            let tick = self.world.tick;
+            let progress = if !ready {
+                Some(part(b.done - tick, b.kind.build_ticks()))
+            } else if let Some(gone) = b.gone {
+                Some(1.0 - part(gone.saturating_sub(tick), 300))
+            } else {
+                let next = b.tubes.iter().min().filter(|t| **t > tick);
+                next.map(|t| part((t - tick).min(sim::SILO_RELOAD), sim::SILO_RELOAD))
+            };
+            if let Some(progress) = progress {
+                self.meter((at.x, at.y + r + 5.0), (2.0 * r / self.zoom).max(8.0), progress);
+            }
+            if b.gone.is_some() {
+                self.p.icon(Icon::Cross, at, r * 0.8, rgb(0xef4444));
+            }
+        }
+    }
+
+    /// How far SAMs reach, while that matters.
+    fn ranges(&mut self) {
+        let Some(tool) = self.game.tool else { return };
+        let relevant = [Kind::City, Kind::Silo, Kind::Sam].map(Tool::Build);
+        if !relevant.contains(&tool) && !matches!(tool, Tool::Nuke(_)) {
+            return;
+        }
+        for b in self.world.buildings.iter().filter(|b| b.kind == Kind::Sam) {
+            let owner = self.world.owner(b.at);
+            let color = match owner {
+                ME => GREEN,
+                _ if self.world.allied(owner, ME) => rgb(0xfacc15),
+                _ => rgb(0xef4444),
+            };
+            let ring = Circle::new(self.at(b.at), sam_range(b.level) as f64 * self.zoom);
+            self.p.dashes(2.0 * self.s, 10.0 * self.s, self.game.now * 12.0, color, &ring);
+        }
+    }
+
+    fn nukes(&mut self) {
+        let partial = self.game.partial();
+        for nuke in &self.world.nukes {
+            let color = look::color(self.world, nuke.player);
+            let step = (self.world.tick - nuke.launched) as usize;
+            let pixel = |p: (f32, f32)| self.game.pixel_of(Vec2::new(p.0, p.1));
+            let start = self.at(nuke.from);
+            let point =
+                |i: usize| if i == 0 { start } else { pixel(nuke.path[(i - 1).min(nuke.path.len() - 1)]) };
+            let at = point(step).lerp(point(step + 1), partial);
+            if nuke.weapon != Weapon::Warhead {
+                let mut trail = BezPath::new();
+                trail.move_to(start);
+                (1..=step).for_each(|i| trail.line_to(point(i)));
+                trail.line_to(at);
+                self.p.stroke(self.zoom.max(1.5), color.with_alpha(0.588), &trail);
+            }
+            let hot = [0xef4444, 0xf97316, 0xfacc15, 0xffffff][(self.game.now * 12.0) as usize % 4];
+            let size = match nuke.weapon {
+                Weapon::Atom => 3.5,
+                Weapon::Hydrogen => 4.5,
+                Weapon::Mirv => 6.5,
+                Weapon::Warhead => 1.5,
+            };
+            let size = (size * self.zoom).max(3.0 * self.s);
+            if nuke.weapon == Weapon::Hydrogen {
+                self.p.disc(GOLD.with_alpha(0.35), at, size * 1.5);
+            }
+            self.p.disc(BLACK, at, size * 0.75);
+            self.p.disc(rgb(hot), at, size * 0.55);
+            if nuke.weapon == Weapon::Warhead || nuke.weapon == Weapon::Mirv {
+                continue;
+            }
+            let danger = match nuke.player {
+                ME => GREEN,
+                p if self.world.allied(p, ME) => rgb(0xfacc15),
+                _ => rgb(0xef4444),
+            };
+            let pulse = 0.6 + 0.4 * (self.game.now * 6.0).sin() as f32;
+            let ring = Circle::new(self.at(nuke.to), nuke.weapon.radii().1 as f64 * self.zoom);
+            self.p.fill(danger.with_alpha(0.1), &ring);
+            self.p.dashes(2.5 * self.s, 12.0 * self.s, self.game.now * 25.0, danger.with_alpha(pulse), &ring);
+        }
+        for i in &self.world.interceptors {
+            let t = ((self.world.tick - i.launched) as f64 + partial) / (i.lands - i.launched).max(1) as f64;
+            let from = self.at(i.from);
+            let at = from.lerp(self.game.pixel_of(Vec2::new(i.to.0, i.to.1)), t.min(1.0));
+            self.p.stroke(self.zoom.max(1.0), WHITE.with_alpha(0.5), &vello::kurbo::Line::new(from, at));
+            self.p.disc(WHITE, at, (1.5 * self.zoom).max(2.0));
+        }
+    }
+
+    fn blasts(&mut self) {
+        for blast in &self.game.blasts {
+            let (at, age) = (self.game.pixel_of(blast.at), self.game.now - blast.born);
+            let (reach, long) = match blast.weapon {
+                Some(Weapon::Hydrogen) => (160.0, 1.5),
+                Some(_) => (70.0, 1.5),
+                None => (14.0, 0.8),
+            };
+            if !self.visible(at, reach * self.zoom) || age >= long {
+                continue;
+            }
+            let t = age / long;
+            let fire = (1.0 - age / 0.63).max(0.0);
+            let hot = if blast.weapon.is_some() { reach * 0.45 } else { 5.0 } * self.zoom;
+            let grow = 0.4 + 0.6 * (age / 0.3).min(1.0);
+            for (size, color) in [(1.0, 0xf97316), (0.75, 0xfacc15), (0.45, 0xffffff)] {
+                self.p.disc(rgb(color).with_alpha(0.8 * fire as f32), at, hot * size * grow);
+            }
+            let ring = Circle::new(at, reach * t.sqrt() * self.zoom);
+            self.p.stroke((3.0 * self.s).max(self.zoom), WHITE.with_alpha(1.0 - t as f32), &ring);
+        }
+    }
+
+    fn names(&mut self) {
+        let hovered = self.game.hover().map(|t| self.world.owner(t));
+        let leader =
+            (1..self.world.players.len() as u32).max_by_key(|&p| self.world.players[p as usize].tiles);
+        for (id, label) in self.game.labels.iter().enumerate().skip(1) {
+            let id = id as u32;
+            let player = &self.world.players[id as usize];
+            let size = label.size as f64 * self.zoom;
+            let forced = hovered == Some(id);
+            if !player.alive() || label.size == 0.0 || size < 6.4 && !forced {
+                continue;
+            }
+            let (at, size) =
+                (self.game.pixel_of(label.at), size.clamp(12.0 * self.s * forced as u32 as f64, 400.0));
+            if !self.visible(at, size * 8.0) {
+                continue;
+            }
+            let ink = match player.role {
+                Role::Human => BLACK,
+                Role::Nation => rgb(0x262626),
+                Role::Tribe => rgb(0x474747),
+            };
+            let line = Some((1.4 * self.s, look::color(self.world, id)));
+            if forced {
+                let glow = Some((4.0 * self.s, WHITE.with_alpha(0.5)));
+                self.p.outlined(&look::name(self.world, id, ME), size, at, CENTER, ink, glow);
+            }
+            self.p.outlined(&look::name(self.world, id, ME), size, at, CENTER, ink, line);
+            let below = (at.x, at.y + size * 0.95);
+            self.p.outlined(&troops(player.troops), size * 0.6, below, CENTER, ink, line);
+
+            let mut icons = Vec::new();
+            let blink = |left: u32| left > 300 || (self.game.now * 3.0).fract() < 0.6;
+            if leader == Some(id) && self.world.tick > 0 {
+                icons.push((Icon::Crown, GOLD));
+            }
+            if self.world.is_traitor(id) && blink((player.traitor_until - self.world.tick) * 2) {
+                icons.push((Icon::Broken, rgb(0xef4444)));
+            }
+            if self.world.alliance(id, ME).is_some_and(|a| blink(a.ends - self.world.tick)) {
+                icons.push((Icon::Ally, GREEN));
+            }
+            if self.world.targets.iter().any(|(by, t)| t.0 == id && (*by == ME || self.world.allied(*by, ME)))
+            {
+                icons.push((Icon::Target, rgb(0xef4444)));
+            }
+            if self.world.nukes.iter().any(|n| n.player == id && self.world.owner(n.to) == ME) {
+                icons.push((Icon::Atom, rgb(0xef4444)));
+            }
+            let step = size * 1.1;
+            let left = at.x - step * (icons.len() as f64 - 1.0) / 2.0;
+            for (i, (icon, color)) in icons.into_iter().enumerate() {
+                let spot = (left + step * i as f64, at.y - size * 1.15);
+                self.p.icon(icon, spot, size * 0.5, BLACK.with_alpha(0.7));
+                self.p.icon(icon, spot, size * 0.42, color);
+            }
+        }
+    }
+
+    fn fronts(&mut self) {
+        for a in self.world.attacks.iter().filter(|a| a.player == ME || a.target == ME) {
+            if a.player != ME && self.world.role(a.player) == Role::Tribe {
+                continue;
+            }
+            let Some(&at) = self.game.fronts.get(&(a.player, a.target)) else { continue };
+            let color = if a.player == ME { LIGHT } else { RED };
+            let at = self.game.pixel_of(at);
+            self.p.outlined(&troops(a.troops as u64), 17.0 * self.s, at, CENTER, color, Some((2.0, BLACK)));
+        }
+    }
+
+    fn floats(&mut self) {
+        for f in &self.game.floats {
+            let age = self.game.now - f.born;
+            let at = self.game.pixel_of(f.at);
+            let long = if f.battle { 2.5 } else { 1.5 };
+            let fade = (1.0 - age / long) as f32;
+            if f.battle {
+                let size = 14.0 * self.s;
+                self.p.icon(Icon::Swords, at, size * 1.15, BLACK.with_alpha(fade));
+                self.p.icon(Icon::Swords, at, size, WHITE.with_alpha(fade));
+                let below = (at.x, at.y + (8.0 * self.zoom).max(26.0 * self.s));
+                let line = Some((2.0, BLACK.with_alpha(fade)));
+                self.p.outlined(&f.text, 18.0 * self.s, below, CENTER, GOLD.with_alpha(fade), line);
+            } else if self.zoom >= 0.3 {
+                let size = (6.0 * self.zoom).clamp(10.0 * self.s, 22.0 * self.s);
+                let up = (at.x, at.y - (4.0 + 3.0 * age) * self.zoom);
+                let line = Some((1.5, BLACK.with_alpha(fade)));
+                self.p.outlined(&f.text, size, up, CENTER, WHITE.with_alpha(fade), line);
+            }
+        }
+    }
+
+    /// Where the picked tool would act, its range, its price, and why it can't.
+    fn ghost(&mut self) {
+        let (Some(tool), Some(hover)) = (self.game.tool, self.game.hover()) else { return };
+        let new = self.game.held.contains(&winit::keyboard::KeyCode::KeyH);
+        let placed = tool.place(self.world, hover, new);
+        let (site, ok) = placed.as_ref().map_or((hover, false), |p| (p.1, true));
+        let upgrade = matches!(placed, Ok((sim::Order::Upgrade { .. }, _)));
+        let (at, s) = (self.at(site), self.s);
+        let color = match ok {
+            _ if upgrade => GREEN,
+            true => WHITE,
+            false => rgb(0xef4444),
+        };
+        let range = match tool {
+            Tool::Build(Kind::Factory) => RAIL_RADIUS,
+            Tool::Build(Kind::Post) => POST_RADIUS,
+            Tool::Build(Kind::Sam) => sam_range(1),
+            Tool::Nuke(weapon) => weapon.radii().1,
+            _ => 0,
+        };
+        let mut paint = color;
+        if let Tool::Nuke(weapon) = tool {
+            if !self.world.blast_betrays(ME, site, weapon.radii(), weapon.betrayal()).is_empty() {
+                paint = GOLD;
+            }
+            if let Ok(silo) = self.world.can_nuke(ME, weapon, site) {
+                let (from, to) = (self.game.middle_of(silo), self.game.middle_of(site));
+                let double = |v: Vec2| (v.x as f64, v.y as f64);
+                let mut path = BezPath::new();
+                path.move_to(self.game.pixel_of(from));
+                for p in arc(double(from), double(to), 2.0, self.game.flip) {
+                    path.line_to(self.game.pixel_of(Vec2::new(p.0, p.1)));
+                }
+                self.p.stroke(4.5 * s, BLACK.with_alpha(0.45), &path);
+                self.p.dashes(2.5 * s, 10.0 * s, 0.0, WHITE, &path);
+            }
+        }
+        if range > 0 {
+            let ring = Circle::new(at, range as f64 * self.zoom);
+            self.p.fill(paint.with_alpha(0.2), &ring);
+            self.p.stroke(self.zoom.max(1.5), paint.with_alpha(0.5), &ring);
+        }
+        let icon = crate::hud::tool_icon(tool);
+        if let Tool::Build(kind) = tool {
+            let (sides, scale) = shape(kind);
+            let badge = badge(at, 18.0 * s * scale, sides);
+            let fill = if ok && !upgrade { look::dark(self.world, ME) } else { color };
+            self.p.fill(fill.with_alpha(0.6), &badge);
+            self.p.stroke(2.0 * s, BLACK.with_alpha(0.6), &badge);
+        }
+        self.p.icon(icon, at, 9.0 * s, WHITE.with_alpha(0.9));
+        let price = tool.price(self.world);
+        let ink = match ok {
+            true => WHITE,
+            false if self.game.me().gold < price => RED,
+            false => rgb(0x9ca3af),
+        };
+        let below = Point::new(at.x, at.y + 34.0 * s);
+        self.p.outlined(&short(price), 18.0 * s, below, CENTER, ink, Some((2.0, BLACK)));
+        if let Err(why) = placed {
+            self.p.outlined(why, 13.0 * s, (below.x, below.y + 20.0 * s), CENTER, WHITE, Some((2.0, BLACK)));
+        }
+    }
+}

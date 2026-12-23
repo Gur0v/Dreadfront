@@ -19,19 +19,46 @@ fn noise(x: u32, y: u32, cell: u32, seed: u32) -> u32 {
     mix(mix(at(0, 0), at(1, 0), tx), mix(at(0, 1), at(1, 1), tx), ty)
 }
 
+/// Continents, with hills on them. About a third of a big map is land.
 pub fn generate(width: u32, height: u32, seed: u32) -> Vec<u32> {
+    // Small maps get small continents.
+    let scale = (width.min(height) / 4).clamp(48, 256);
     let mut tiles = Vec::with_capacity((width * height) as usize);
     for y in 0..height {
         for x in 0..width {
-            let sum = noise(x, y, 128, seed) * 8
-                + noise(x, y, 48, seed ^ 1) * 5
-                + noise(x, y, 16, seed ^ 2) * 2
+            let sum = noise(x, y, scale, seed) * 7
+                + noise(x, y, scale / 3, seed ^ 1) * 5
+                + noise(x, y, scale / 9, seed ^ 2) * 3
                 + noise(x, y, 6, seed ^ 3);
             // Sink the rim so the map ends in water.
             let rim = x.min(y).min(width - 1 - x).min(height - 1 - y);
             let sink = 48u32.saturating_sub(rim) * 4;
-            tiles.push(tile::new((sum / 16).saturating_sub(sink)));
+            // The coast sits at 146: that's where a third of the noise is higher.
+            let h = (sum / 16).saturating_sub(sink + 46);
+            tiles.push(tile::new(h.min(255)));
         }
     }
     tiles
+}
+
+/// Flags the water connected to the map's corner as ocean; the rest is lakes.
+pub fn mark_ocean(tiles: &mut [u32], width: u32) {
+    let mut reached = vec![0u32];
+    while let Some(at) = reached.pop() {
+        let Some(t) = tiles.get_mut(at as usize) else { continue };
+        if tile::is_land(*t) || *t & tile::OCEAN != 0 {
+            continue;
+        }
+        *t |= tile::OCEAN;
+        if at % width > 0 {
+            reached.push(at - 1);
+        }
+        if at % width + 1 < width {
+            reached.push(at + 1);
+        }
+        if at >= width {
+            reached.push(at - width);
+        }
+        reached.push(at + width);
+    }
 }

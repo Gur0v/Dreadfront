@@ -1,49 +1,220 @@
 //! The rules of Dreadfront. Every machine in a match runs this on the same orders and must
-//! end up with the same world, so: integers only, no clocks, no randomness from outside.
+//! end up with the same world: no clocks, no randomness from outside, and only the float
+//! operations that round the same everywhere (see `math`).
 #![feature(portable_simd)]
-#![deny(clippy::float_arithmetic)]
 
+mod bots;
+mod chart;
+mod combat;
+mod diplomacy;
 mod map;
+mod math;
+mod navy;
+mod nukes;
+mod rail;
+mod units;
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::BTreeMap;
 use std::simd::prelude::*;
 
-const SPAWN_RADIUS: i32 = 5;
-const SPAWN_TROOPS: u64 = 2_000;
+pub use combat::Attack;
+pub use diplomacy::{ALLIANCE_TICKS, Alliance, RENEW_TICKS, Request};
+pub use navy::{Boat, MAX_BOATS, Shell, TradeShip, WARSHIP_HEALTH, Warship};
+pub use nukes::{Interceptor, Nuke, SILO_RELOAD, Weapon, arc, sam_range};
+pub use rail::{Rail, Train};
+pub use units::{Building, Kind, POST_RADIUS, RAIL_RADIUS};
 
+pub const TICKS_PER_SECOND: u32 = 10;
+const IMMUNE_TICKS: u32 = 5 * TICKS_PER_SECOND;
+const TIME_LIMIT: u32 = 170 * 60 * TICKS_PER_SECOND;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    Human,
+    /// A computer player that builds, trades, makes friends and fires nukes.
+    Nation,
+    /// A weak computer player that only fights over land.
+    #[default]
+    Tribe,
+}
+
+/// How strong nations are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Difficulty {
+    Easy,
+    Medium,
+    Hard,
+    Impossible,
+}
+
+impl Difficulty {
+    pub const ALL: [Self; 4] = [Self::Easy, Self::Medium, Self::Hard, Self::Impossible];
+
+    fn pick<T: Copy>(self, by_difficulty: [T; 4]) -> T {
+        by_difficulty[self as usize]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Order {
     /// Start on the free land around `at`.
-    Spawn { player: u32, at: u32 },
-    /// Send `percent` of the army into land owned by `target`, or free land for [`tile::NOBODY`].
-    Attack { player: u32, target: u32, percent: u32 },
+    Spawn {
+        player: u32,
+        at: u32,
+    },
+    /// Send troops into land owned by `target`, or free land for [`tile::NOBODY`].
+    Attack {
+        player: u32,
+        target: u32,
+        troops: u64,
+    },
+    /// Call an attack off.
+    Retreat {
+        player: u32,
+        target: u32,
+    },
+    /// Ship troops to the coast nearest `to`, and attack from there.
+    Boat {
+        player: u32,
+        to: u32,
+        troops: u64,
+    },
+    /// Turn a boat around.
+    Recall {
+        player: u32,
+        boat: u32,
+    },
+    Build {
+        player: u32,
+        kind: Kind,
+        at: u32,
+    },
+    /// Add a level to the building on the tile.
+    Upgrade {
+        player: u32,
+        at: u32,
+    },
+    Demolish {
+        player: u32,
+        at: u32,
+    },
+    Nuke {
+        player: u32,
+        weapon: Weapon,
+        at: u32,
+        flip: bool,
+    },
+    /// Buy a warship to patrol around `at`.
+    Warship {
+        player: u32,
+        at: u32,
+    },
+    MoveWarship {
+        player: u32,
+        ship: u32,
+        at: u32,
+    },
+    /// Ask for an alliance, accept one, or ask to extend it.
+    Ally {
+        player: u32,
+        with: u32,
+    },
+    Refuse {
+        player: u32,
+        from: u32,
+    },
+    Betray {
+        player: u32,
+        ally: u32,
+    },
+    Give {
+        player: u32,
+        to: u32,
+        troops: u64,
+        gold: u64,
+    },
+    Embargo {
+        player: u32,
+        on: u32,
+        stop: bool,
+    },
+    /// Point an enemy out to allies.
+    Target {
+        player: u32,
+        who: u32,
+    },
+}
+
+/// Something the players should see or hear about.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    Attacked { by: u32, target: u32, troops: u64 },
+    Conquered { winner: u32, loser: u32, gold: u64 },
+    Income { player: u32, at: u32, gold: u64 },
+    Launched { by: u32, weapon: Weapon, at: u32 },
+    Blast { weapon: Weapon, at: u32 },
+    Intercepted { at: u32 },
+    BuildingLost { at: u32 },
+    ShipLost { at: u32 },
+    Asked { from: u32, to: u32 },
+    Allied { a: u32, b: u32 },
+    Refused { by: u32, from: u32 },
+    Betrayed { by: u32, ally: u32 },
+    Expired { a: u32, b: u32 },
+    Gift { from: u32, to: u32, troops: u64, gold: u64 },
+    Targeted { by: u32, who: u32 },
+    Won { player: u32 },
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Player {
+    pub role: Role,
     pub troops: u64,
     pub tiles: u64,
+    pub gold: u64,
+    /// Has had land, so can't start over.
+    pub spawned: bool,
+    /// Where they started.
+    pub home: u32,
+    /// Has ever attacked anyone.
+    attacked: bool,
+    /// Lost or gained land since the last check for enclosed land.
+    moved: bool,
+    /// Levels the player has of each [`Kind`], building sites included.
+    pub levels: [u32; Kind::ALL.len()],
+    /// The same without building sites.
+    pub finished: [u32; Kind::ALL.len()],
+    /// Levels ever paid for. Captured buildings don't raise prices.
+    bought: [u32; Kind::ALL.len()],
+    /// The tick being a traitor ends.
+    pub traitor_until: u32,
+    /// The tick a donation, target or demolition is next possible.
+    next_gift: u32,
+    next_target: u32,
+    next_demolition: u32,
+    /// What a nation thinks of others, -100 to 100, as of a tick.
+    opinions: BTreeMap<u32, (f64, u32)>,
+    /// The coordinates of the player's tiles, summed.
+    sum: (u64, u64),
     /// The map rows the player has ever held land in.
     rows: Option<(u32, u32)>,
 }
 
 impl Player {
-    pub fn max_troops(&self) -> u64 {
-        1_000 + self.tiles * 20
+    /// The middle of the player's land.
+    pub fn center(&self) -> Option<(u32, u32)> {
+        let mean = |sum: u64| sum.checked_div(self.tiles).map(|v| v as u32);
+        Some((mean(self.sum.0)?, mean(self.sum.1)?))
     }
 
     pub fn alive(&self) -> bool {
         self.tiles > 0
     }
-}
 
-struct Attack {
-    player: u32,
-    target: u32,
-    troops: u64,
-    /// Tiles to take, by the tick they fall on.
-    front: BinaryHeap<Reverse<(u32, u32)>>,
+    /// Gold per tick, before trade.
+    pub fn income(&self) -> u64 {
+        if self.role == Role::Tribe { 50 } else { 100 }
+    }
 }
 
 pub struct World {
@@ -53,81 +224,282 @@ pub struct World {
     pub tiles: Vec<u32>,
     /// Indexed by player id; the first is [`tile::NOBODY`] and stays empty.
     pub players: Vec<Player>,
+    pub difficulty: Difficulty,
     /// Tiles that changed since the renderer last cleared this.
     pub changed: Vec<u32>,
-    attacks: Vec<Attack>,
-    tick: u32,
+    /// What happened since the renderer last cleared this.
+    pub events: Vec<Event>,
+    pub attacks: Vec<Attack>,
+    pub buildings: Vec<Building>,
+    pub boats: Vec<Boat>,
+    pub trade: Vec<TradeShip>,
+    pub warships: Vec<Warship>,
+    pub shells: Vec<Shell>,
+    pub nukes: Vec<Nuke>,
+    pub interceptors: Vec<Interceptor>,
+    pub rails: Vec<Rail>,
+    pub trains: Vec<Train>,
+    /// By the pair of players, the lower id first.
+    pub alliances: BTreeMap<(u32, u32), Alliance>,
+    pub requests: Vec<Request>,
+    /// Who refuses to trade with whom, until when.
+    pub embargoes: BTreeMap<(u32, u32), u32>,
+    /// Who pointed out whom, until when.
+    pub targets: BTreeMap<u32, (u32, u32)>,
+    pub tick: u32,
+    pub winner: Option<u32>,
+    /// How many tiles are land, and how many of those lie in fallout.
+    pub land: u64,
+    pub fallout: u64,
+    /// When each pair last asked for an alliance.
+    asked: BTreeMap<(u32, u32), u32>,
+    mirvs: u32,
+    ids: u32,
+    lanes: navy::Lanes,
+    search: units::Search,
+    chart: chart::Chart,
 }
 
 impl World {
-    pub fn new(width: u32, height: u32, players: u32, seed: u32) -> Self {
-        assert!(players < 0xffff, "a tile holds a 16-bit owner");
+    /// Computer players start on the map; the match begins once every human has spawned.
+    pub fn new(width: u32, height: u32, seed: u32, difficulty: Difficulty, roles: &[Role]) -> Self {
+        let mut world = Self::on(width, map::generate(width, height, seed), roles);
+        world.difficulty = difficulty;
+        for (role, gap) in [(Role::Nation, 60), (Role::Tribe, 30)] {
+            for player in 1..=roles.len() as u32 {
+                if world.players[player as usize].role == role {
+                    world.settle(player, gap, seed);
+                }
+            }
+        }
+        world
+    }
+
+    fn on(width: u32, mut tiles: Vec<u32>, roles: &[Role]) -> Self {
+        assert!(roles.len() < 0xffff, "a tile holds a 16-bit owner");
+        map::mark_ocean(&mut tiles, width);
+        let players = std::iter::once(Role::Tribe).chain(roles.iter().copied());
         Self {
             width,
-            height,
-            tiles: map::generate(width, height, seed),
-            players: vec![Player::default(); players as usize + 1],
+            height: tiles.len() as u32 / width,
+            land: tiles.iter().filter(|&&t| tile::is_land(t)).count() as u64,
+            search: units::Search::new(tiles.len()),
+            chart: chart::Chart::new(&tiles, width),
+            tiles,
+            players: players.map(|role| Player { role, ..Default::default() }).collect(),
+            difficulty: Difficulty::Easy,
             changed: Vec::new(),
+            events: Vec::new(),
             attacks: Vec::new(),
+            buildings: Vec::new(),
+            boats: Vec::new(),
+            trade: Vec::new(),
+            warships: Vec::new(),
+            shells: Vec::new(),
+            nukes: Vec::new(),
+            interceptors: Vec::new(),
+            rails: Vec::new(),
+            trains: Vec::new(),
+            alliances: BTreeMap::new(),
+            requests: Vec::new(),
+            embargoes: BTreeMap::new(),
+            targets: BTreeMap::new(),
             tick: 0,
+            winner: None,
+            fallout: 0,
+            asked: BTreeMap::new(),
+            mirvs: 0,
+            ids: 0,
+            lanes: Default::default(),
         }
+    }
+
+    /// Whether the players are still choosing where to start. Time stands still until then.
+    pub fn spawning(&self) -> bool {
+        self.players.iter().any(|p| p.role == Role::Human && !p.spawned)
+    }
+
+    /// Humans can't attack each other or nations just after the start, and nobody can nuke.
+    pub fn immune(&self) -> bool {
+        self.tick < IMMUNE_TICKS
     }
 
     /// Applies the orders, then advances the world one tick. Invalid orders are ignored:
     /// they come from other machines.
     pub fn step(&mut self, orders: &[Order]) {
-        self.tick += 1;
         for &order in orders {
-            match order {
-                Order::Spawn { player, at } => self.spawn(player, at),
-                Order::Attack { player, target, percent } => self.attack(player, target, percent),
+            if let Order::Spawn { player, at } = order {
+                self.spawn(player, at);
             }
         }
-        for p in self.players.iter_mut().filter(|p| p.alive()) {
-            // Fastest at half full, and nothing at all once full.
-            let max = p.max_troops();
-            p.troops = (p.troops + p.troops * max.saturating_sub(p.troops) / max / 40 + 1).min(max);
+        if self.spawning() {
+            return;
         }
-        let mut attacks = std::mem::take(&mut self.attacks);
-        attacks.retain_mut(|a| self.advance(a));
-        self.attacks = attacks;
+        self.tick += 1;
+        self.count_buildings();
+        self.expire();
+        for &order in orders {
+            self.apply(order);
+        }
+        for player in 1..self.players.len() as u32 {
+            for order in self.think(player) {
+                self.apply(order);
+            }
+        }
+        for player in 1..self.players.len() {
+            if self.players[player].alive() {
+                let (troops, income) = (self.grown(player), self.players[player].income());
+                self.players[player].troops = troops;
+                self.players[player].gold += income;
+            }
+        }
+        self.move_attacks();
+        self.annex_enclosed();
+        self.move_boats();
+        self.move_trade();
+        self.move_warships();
+        self.move_trains();
+        self.move_nukes();
+        if self.tick.is_multiple_of(TICKS_PER_SECOND) && self.winner.is_none() {
+            self.check_winner();
+        }
     }
 
-    /// Orders for the computer players, to be passed to the next [`World::step`].
-    pub fn bot_orders(&self, bots: std::ops::RangeInclusive<u32>) -> Vec<Order> {
-        bots.filter_map(|player| {
-            let me = self.players.get(player as usize)?;
-            if !me.alive() {
-                let at = map::hash(player, self.tick, 7) % self.tiles.len() as u32;
-                return (self.tick < 100).then_some(Order::Spawn { player, at });
-            }
-            // Take turns, and only attack with an army worth sending.
-            if !(self.tick + player * 7).is_multiple_of(30) || me.troops * 2 < me.max_troops() {
-                return None;
-            }
-            let target = self
-                .border(player)
-                .map(|(_, target)| target)
-                .min_by_key(|&t| (self.players[t as usize].troops, t))?;
-            let weaker = self.players[target as usize].troops < me.troops;
-            weaker.then_some(Order::Attack { player, target, percent: 35 })
-        })
-        .collect()
+    fn apply(&mut self, order: Order) {
+        match order {
+            Order::Spawn { .. } => {}
+            Order::Attack { player, target, troops } => self.attack(player, target, troops),
+            Order::Retreat { player, target } => self.retreat(player, target),
+            Order::Boat { player, to, troops } => self.sail(player, to, troops),
+            Order::Recall { player, boat } => self.recall(player, boat),
+            Order::Build { player, kind, at } => self.build(player, kind, at),
+            Order::Upgrade { player, at } => self.upgrade(player, at),
+            Order::Demolish { player, at } => self.demolish(player, at),
+            Order::Nuke { player, weapon, at, flip } => self.launch(player, weapon, at, flip),
+            Order::Warship { player, at } => self.buy_warship(player, at),
+            Order::MoveWarship { player, ship, at } => self.order_warship(player, ship, at),
+            Order::Ally { player, with } => self.ally(player, with),
+            Order::Refuse { player, from } => self.refuse(player, from),
+            Order::Betray { player, ally } => self.betray(player, ally),
+            Order::Give { player, to, troops, gold } => self.give(player, to, troops, gold),
+            Order::Embargo { player, on, stop } => self.embargo(player, on, stop),
+            Order::Target { player, who } => self.target(player, who),
+        }
+    }
+
+    pub fn max_troops(&self, player: u32) -> u64 {
+        let p = &self.players[player as usize];
+        let land = 2.0 * (1000.0 * math::pow(p.tiles as f64, 0.6) + 50_000.0);
+        let max = land + 250_000.0 * p.finished[Kind::City as usize] as f64;
+        (max * match p.role {
+            Role::Human => 1.0,
+            Role::Nation => self.difficulty.pick([0.5, 0.75, 1.0, 1.25]),
+            Role::Tribe => 1.0 / 3.0,
+        }) as u64
+    }
+
+    /// The player's troops a tick from now: fastest at two fifths full.
+    pub fn grown(&self, player: usize) -> u64 {
+        let p = &self.players[player];
+        let (troops, max) = (p.troops as f64, self.max_troops(player as u32) as f64);
+        let rate = (10.0 + math::pow(troops, 0.73) / 4.0) * (1.0 - troops / max);
+        let rate = rate
+            * match p.role {
+                Role::Human => 1.0,
+                Role::Nation => self.difficulty.pick([0.9, 0.95, 1.0, 1.05]),
+                Role::Tribe => 0.5,
+            };
+        (troops + rate).min(max) as u64
+    }
+
+    fn check_winner(&mut self) {
+        let by_land = |&p: &u32| (self.players[p as usize].tiles, std::cmp::Reverse(p));
+        let Some(first) = (1..self.players.len() as u32).max_by_key(by_land) else { return };
+        let share = self.players[first as usize].tiles * 100;
+        if share > 80 * (self.land - self.fallout) && share > 0 || self.tick >= TIME_LIMIT {
+            self.winner = Some(first);
+            self.events.push(Event::Won { player: first });
+        }
     }
 
     /// Fingerprint of the world, to check that machines agree.
     pub fn checksum(&self) -> u64 {
-        let players = self.players.iter().flat_map(|p| [p.troops, p.tiles]);
-        let attacks = self.attacks.iter().flat_map(|a| [a.player as u64, a.target as u64, a.troops]);
+        let players = self.players.iter().flat_map(|p| [p.troops, p.tiles, p.gold]);
+        let attacks =
+            self.attacks.iter().flat_map(|a| [a.player as u64, a.target as u64, a.troops.to_bits()]);
+        let boats = self.boats.iter().flat_map(|b| [b.player as u64, b.troops, b.at() as u64]);
+        let trade = self.trade.iter().flat_map(|t| [t.player as u64, t.at() as u64]);
+        let warships = self.warships.iter().flat_map(|s| [s.at as u64, s.health as u64]);
+        let buildings = self.buildings.iter().flat_map(|b| [b.at as u64, b.level as u64]);
+        let nukes = self.nukes.iter().flat_map(|n| [n.to as u64, n.lands() as u64]);
+        let trains = self.trains.iter().map(|t| t.at() as u64);
         self.tiles
             .iter()
             .map(|&t| t as u64)
             .chain(players)
             .chain(attacks)
+            .chain(boats)
+            .chain(trade)
+            .chain(warships)
+            .chain(buildings)
+            .chain(nukes)
+            .chain(trains)
             .fold(0xcbf2_9ce4_8422_2325, |h, v| (h ^ v).wrapping_mul(0x0100_0000_01b3))
     }
 
-    fn neighbors(&self, at: u32) -> impl Iterator<Item = u32> + use<> {
+    fn id(&mut self) -> u32 {
+        self.ids += 1;
+        self.ids
+    }
+
+    /// A die with `sides` faces, different for each player, tick and `salt`.
+    fn roll(&self, player: u32, salt: u32, sides: u32) -> u32 {
+        map::hash(player, self.tick, 0x5bd1 ^ salt.wrapping_mul(0x9e37)) % sides.max(1)
+    }
+
+    /// Whether the order can name this player.
+    pub fn is_player(&self, player: u32) -> bool {
+        player != tile::NOBODY && self.players.get(player as usize).is_some_and(|p| p.alive())
+    }
+
+    fn tiles_of(&self, player: u32) -> impl Iterator<Item = u32> {
+        let (top, bottom) = self.players[player as usize].rows.unwrap_or((1, 0));
+        (top * self.width..(bottom + 1) * self.width).filter(move |&t| self.owner(t) == player)
+    }
+
+    fn manhattan(&self, a: u32, b: u32) -> u32 {
+        let w = self.width;
+        (a % w).abs_diff(b % w) + (a / w).abs_diff(b / w)
+    }
+
+    /// Squared, in tiles.
+    pub fn distance(&self, a: u32, b: u32) -> u32 {
+        let w = self.width;
+        (a % w).abs_diff(b % w).pow(2) + (a / w).abs_diff(b / w).pow(2)
+    }
+
+    /// The tiles up to `radius` from `at`.
+    fn around(&self, at: u32, radius: u32) -> impl Iterator<Item = u32> + use<> {
+        let (w, x, y) = (self.width, at % self.width, at / self.width);
+        let rows = y.saturating_sub(radius)..=(y + radius).min(self.height - 1);
+        rows.flat_map(move |ty| {
+            let columns = x.saturating_sub(radius)..=(x + radius).min(w - 1);
+            columns
+                .filter(move |tx| tx.abs_diff(x).pow(2) + ty.abs_diff(y).pow(2) <= radius * radius)
+                .map(move |tx| ty * w + tx)
+        })
+    }
+
+    pub fn owner(&self, at: u32) -> u32 {
+        tile::owner(self.tiles[at as usize])
+    }
+
+    /// Whether the player can attack `target` over land.
+    pub fn touches(&self, player: u32, target: u32) -> bool {
+        self.border(player).any(|(_, owner)| owner == target)
+    }
+
+    pub fn neighbors(&self, at: u32) -> impl Iterator<Item = u32> + use<> {
         let (w, x, y) = (self.width, at % self.width, at / self.width);
         [
             (x > 0).then(|| at - 1),
@@ -179,175 +551,118 @@ impl World {
         })
     }
 
-    fn spawn(&mut self, player: u32, at: u32) {
-        let free = |t: u32| tile::is_land(t) && tile::owner(t) == tile::NOBODY;
-        let valid = player != tile::NOBODY
-            && self.players.get(player as usize).is_some_and(|p| !p.alive() && p.troops == 0)
-            && self.tiles.get(at as usize).is_some_and(|&t| free(t));
-        if !valid {
-            return;
-        }
-        let (cx, cy) = ((at % self.width) as i32, (at / self.width) as i32);
-        for y in (cy - SPAWN_RADIUS).max(0)..=(cy + SPAWN_RADIUS).min(self.height as i32 - 1) {
-            for x in (cx - SPAWN_RADIUS).max(0)..=(cx + SPAWN_RADIUS).min(self.width as i32 - 1) {
-                let t = y as u32 * self.width + x as u32;
-                let near = (x - cx).pow(2) + (y - cy).pow(2) <= SPAWN_RADIUS.pow(2);
-                if near && free(self.tiles[t as usize]) {
-                    self.take(t, player);
-                }
-            }
-        }
-        self.players[player as usize].troops = SPAWN_TROOPS;
+    /// The tiles around the corner above and left of `at`.
+    fn spawn_disc(&self, at: u32) -> Vec<u32> {
+        let twice = |t: u32, c: u32| (2 * t + 1).abs_diff(2 * c).pow(2);
+        let (w, x, y) = (self.width, at % self.width, at / self.width);
+        self.around(at, 5).filter(|t| twice(t % w, x) + twice(t / w, y) <= 64).collect()
     }
 
-    fn attack(&mut self, player: u32, target: u32, percent: u32) {
-        let count = self.players.len() as u32;
-        if player == tile::NOBODY || player >= count || target >= count || target == player {
-            return;
-        }
-        let troops = self.players[player as usize].troops * percent.min(100) as u64 / 100;
-        if troops == 0 {
-            return;
-        }
-        if let Some(a) = self.attacks.iter_mut().find(|a| a.player == player && a.target == target) {
-            a.troops += troops;
-        } else {
-            let front: BinaryHeap<_> = self
-                .border(player)
-                .filter(|&(_, owner)| owner == target)
-                .map(|(t, _)| Reverse((self.falls_at(t), t)))
-                .collect();
-            if front.is_empty() {
-                return;
-            }
-            self.attacks.push(Attack { player, target, troops, front });
-        }
-        self.players[player as usize].troops -= troops;
+    fn free(&self, at: u32) -> bool {
+        self.tiles.get(at as usize).is_some_and(|&t| tile::is_land(t) && tile::owner(t) == tile::NOBODY)
     }
 
-    /// The tick a tile reached now falls on: high ground takes longer, with some scatter so
-    /// fronts look ragged.
-    fn falls_at(&self, at: u32) -> u32 {
-        let climb = (tile::height(self.tiles[at as usize]) - tile::SEA) / 24;
-        self.tick + 1 + climb + map::hash(at, self.tick, 0) % 3
-    }
-
-    /// Moves an attack forward one tick; false once it's over.
-    fn advance(&mut self, a: &mut Attack) -> bool {
-        if !self.players[a.player as usize].alive() {
-            return false;
-        }
-        while let Some(&Reverse((due, at))) = a.front.peek() {
-            if due > self.tick {
-                return true;
-            }
-            a.front.pop();
-            // The front moved on since this tile was queued.
-            let cut_off = !self.neighbors(at).any(|n| tile::owner(self.tiles[n as usize]) == a.player);
-            if tile::owner(self.tiles[at as usize]) != a.target || cut_off {
+    /// Finds a computer player a start at least `gap` from the others.
+    fn settle(&mut self, player: u32, gap: u32, seed: u32) {
+        for attempt in 0..1000 {
+            let at = map::hash(player, attempt, seed ^ 7) % self.tiles.len() as u32;
+            let crowded = |w: &Self| w.players.iter().any(|p| p.spawned && w.manhattan(p.home, at) < gap);
+            let mountain = tile::terrain(self.tiles[at as usize]) == tile::Terrain::Mountain;
+            if !self.free(at) || mountain || attempt < 750 && crowded(self) {
                 continue;
             }
-            // Each tile is held by an even share of the defender's army.
-            let defender = &mut self.players[a.target as usize];
-            let garrison = defender.troops / defender.tiles.max(1);
-            let cost = 2 + (tile::height(self.tiles[at as usize]) - tile::SEA) as u64 / 16 + garrison;
-            if a.troops < cost {
-                return false;
-            }
-            a.troops -= cost;
-            defender.troops -= garrison;
-            self.take(at, a.player);
-            for n in self.neighbors(at) {
-                let t = self.tiles[n as usize];
-                if tile::is_land(t) && tile::owner(t) == a.target {
-                    a.front.push(Reverse((self.falls_at(n), n)));
-                }
+            if self.spawn_disc(at).into_iter().all(|t| self.free(t)) {
+                return self.spawn(player, at);
             }
         }
-        // Nothing left to take: the survivors go home.
-        self.players[a.player as usize].troops += a.troops;
-        false
     }
 
-    fn take(&mut self, at: u32, player: u32) {
-        let t = &mut self.tiles[at as usize];
-        let old = tile::owner(*t);
-        *t = tile::with_owner(*t, player);
-        if old != tile::NOBODY {
-            self.players[old as usize].tiles -= 1;
+    fn spawn(&mut self, player: u32, at: u32) {
+        let new = self.players.get(player as usize).is_some_and(|p| !p.spawned);
+        if player == tile::NOBODY || !new || !self.free(at) {
+            return;
         }
-        let y = at / self.width;
+        for t in self.spawn_disc(at) {
+            if self.free(t) {
+                self.take(t, player);
+            }
+        }
+        // The clicked tile itself can only be missed on a map this small.
+        self.take(at, player);
+        let troops = match self.players[player as usize].role {
+            Role::Human => 25_000,
+            Role::Nation => self.difficulty.pick([12_500, 18_750, 25_000, 31_250]),
+            Role::Tribe => 10_000,
+        };
         let p = &mut self.players[player as usize];
-        p.tiles += 1;
-        p.rows = p.rows.map_or(Some((y, y)), |(top, bottom)| Some((top.min(y), bottom.max(y))));
+        (p.troops, p.spawned, p.home) = (troops, true, at);
+    }
+
+    /// Hands a tile to the player with the building on it, or to nobody, which razes it.
+    fn take(&mut self, at: u32, player: u32) {
+        let (x, y) = (at % self.width, at / self.width);
+        let old = self.tiles[at as usize];
+        let loser = tile::owner(old);
+        if loser == player {
+            return;
+        }
+        let mut new = tile::with_owner(old, player);
+        if player != tile::NOBODY && old & tile::FALLOUT != 0 {
+            new &= !tile::FALLOUT;
+            self.fallout -= 1;
+        }
+        // Defence posts don't change sides.
+        let razed = player == tile::NOBODY || tile::building(old) == Kind::Post as u32 + 1;
+        if tile::building(old) != 0 && razed {
+            new = tile::with_building(new, 0);
+            self.buildings.retain(|b| b.at != at);
+            self.events.push(Event::BuildingLost { at });
+        }
+        if old & tile::NEAR_POST != 0 {
+            new = new & !tile::GUARDED | self.post_flags(at, player) & tile::GUARDED;
+        }
+        self.tiles[at as usize] = new;
         self.changed.push(at);
+        if razed && tile::building(old) == Kind::Post as u32 + 1 {
+            self.unguard(at);
+        }
+        if player != tile::NOBODY {
+            let p = &mut self.players[player as usize];
+            p.tiles += 1;
+            p.moved = true;
+            p.sum = (p.sum.0 + x as u64, p.sum.1 + y as u64);
+            p.rows = p.rows.map_or(Some((y, y)), |(top, bottom)| Some((top.min(y), bottom.max(y))));
+        }
+        if loser != tile::NOBODY {
+            let p = &mut self.players[loser as usize];
+            p.tiles -= 1;
+            p.moved = true;
+            p.sum = (p.sum.0 - x as u64, p.sum.1 - y as u64);
+            if p.tiles == 0 {
+                self.fall(loser, player);
+            }
+        }
+    }
+
+    /// Clears up after a player who lost their last tile.
+    fn fall(&mut self, loser: u32, winner: u32) {
+        let p = &mut self.players[loser as usize];
+        let gold = std::mem::take(&mut p.gold);
+        p.troops = 0;
+        let loot = match p.role {
+            _ if winner == tile::NOBODY => 0,
+            Role::Human if p.attacked => gold / 2,
+            Role::Human => 0,
+            _ => gold,
+        };
+        self.players[winner as usize].gold += loot;
+        self.boats.retain(|b| b.player != loser);
+        self.warships.retain(|s| s.player != loser);
+        self.trade.retain(|t| t.player != loser);
+        self.trains.retain(|t| t.player != loser);
+        self.events.push(Event::Conquered { winner, loser, gold: loot });
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn play(seed: u32, ticks: u32) -> World {
-        let mut w = World::new(256, 256, 8, seed);
-        for _ in 0..ticks {
-            let orders = w.bot_orders(1..=8);
-            w.step(&orders);
-        }
-        w
-    }
-
-    #[test]
-    fn same_orders_same_world() {
-        assert_eq!(play(1, 1500).checksum(), play(1, 1500).checksum());
-        assert_ne!(play(1, 1500).checksum(), play(2, 1500).checksum());
-    }
-
-    #[test]
-    fn tile_counts_match_the_map() {
-        let w = play(3, 1500);
-        assert!(w.players.iter().map(|p| p.tiles).sum::<u64>() > 5_000, "bots barely expanded");
-        for (id, p) in w.players.iter().enumerate().skip(1) {
-            let owned = w.tiles.iter().filter(|&&t| tile::owner(t) == id as u32).count();
-            assert_eq!(p.tiles, owned as u64, "player {id}");
-        }
-        assert!(w.tiles.iter().all(|&t| tile::is_land(t) || tile::owner(t) == tile::NOBODY));
-    }
-
-    #[test]
-    fn edge_finds_every_border_tile() {
-        let w = play(3, 1500);
-        for player in 1..=8 {
-            let slow: Vec<u32> = (0..w.tiles.len() as u32)
-                .filter(|&t| tile::owner(w.tiles[t as usize]) == player)
-                .filter(|&t| w.neighbors(t).any(|n| tile::owner(w.tiles[n as usize]) != player))
-                .collect();
-            assert!(w.edge(player).eq(slow), "player {player}");
-        }
-    }
-
-    #[test]
-    fn players_conquer_each_other() {
-        let w = play(3, 6000);
-        let spawned = w.players.iter().filter(|p| p.troops > 0 || p.alive()).count();
-        let alive = w.players.iter().filter(|p| p.alive()).count();
-        assert!(alive >= 1 && (alive < 8 || spawned < 8), "{alive} of 8 still standing");
-    }
-
-    #[test]
-    fn bad_orders_change_nothing() {
-        let mut w = play(1, 200);
-        let mut same = play(1, 200);
-        w.step(&[
-            Order::Spawn { player: 0, at: 0 },
-            Order::Spawn { player: 99, at: 0 },
-            Order::Spawn { player: 1, at: u32::MAX },
-            Order::Attack { player: 99, target: 0, percent: 50 },
-            Order::Attack { player: 1, target: 99, percent: 50 },
-            Order::Attack { player: 1, target: 1, percent: 50 },
-            Order::Attack { player: 0, target: 1, percent: 50 },
-        ]);
-        same.step(&[]);
-        assert_eq!(w.checksum(), same.checksum());
-    }
-}
+mod tests;

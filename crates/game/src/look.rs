@@ -1,0 +1,203 @@
+//! What each player looks like: name, colors, and where the name goes on the map.
+
+use shaders::Paint;
+use sim::{Role, World};
+use spirv_std::glam::{Vec2, Vec3, vec3};
+use vello::peniko::Color;
+
+pub fn name(world: &World, player: u32, me: u32) -> String {
+    const FIRST: [&str; 13] = [
+        "Ash", "Grim", "Hollow", "Iron", "Mourn", "Raven", "Thorn", "Wither", "Bleak", "Ember", "Frost",
+        "Gloom", "Salt",
+    ];
+    const LAST: [&str; 9] = ["mark", "hold", "reach", "fell", "moor", "watch", "gate", "haven", "wick"];
+    const HIDE: [&str; 21] = [
+        "Grey", "Red", "Pale", "Lost", "Bone", "Mud", "Night", "Wild", "Stone", "Rust", "Moss", "Dusk",
+        "Cold", "Burnt", "Deep", "Old", "Storm", "Dust", "Black", "Reed", "Sunken",
+    ];
+    const BEAST: [&str; 20] = [
+        "Wolves", "Crows", "Boars", "Foxes", "Elk", "Bears", "Owls", "Vipers", "Hounds", "Rats", "Stags",
+        "Hawks", "Moths", "Toads", "Lynxes", "Herons", "Goats", "Otters", "Bats", "Adders",
+    ];
+    let i = player as usize;
+    match world.role(player) {
+        _ if player == me => "You".into(),
+        Role::Human => format!("Player {player}"),
+        // The lengths share no factor, so names only repeat after all pairs are used.
+        Role::Nation => format!("{}{}", FIRST[i % FIRST.len()], LAST[i % LAST.len()]),
+        Role::Tribe => format!("{} {}", HIDE[i % HIDE.len()], BEAST[i % BEAST.len()]),
+    }
+}
+
+/// OKLCH to sRGB, clipped to what screens show.
+fn oklch(l: f32, c: f32, hue: f32) -> Vec3 {
+    let (a, b) = (c * hue.cos(), c * hue.sin());
+    let cube = |x: f32| x * x * x;
+    let l_ = cube(l + 0.396_337_78 * a + 0.215_803_76 * b);
+    let m = cube(l - 0.105_561_346 * a - 0.063_854_17 * b);
+    let s = cube(l - 0.089_484_18 * a - 1.291_485_5 * b);
+    let linear = vec3(
+        4.076_741_7 * l_ - 3.307_711_6 * m + 0.230_969_94 * s,
+        -1.268_438 * l_ + 2.609_757_4 * m - 0.341_319_4 * s,
+        -0.004_196_086_3 * l_ - 0.703_418_6 * m + 1.707_614_7 * s,
+    );
+    let gamma = |x: f32| if x <= 0.003_130_8 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+    vec3(gamma(linear.x.max(0.0)), gamma(linear.y.max(0.0)), gamma(linear.z.max(0.0))).min(Vec3::ONE)
+}
+
+/// The fill and border color.
+pub fn colors(world: &World, player: u32) -> (Vec3, Vec3) {
+    // Hues a golden angle apart stay distinct; lightness tells the rest apart.
+    let hue = player as f32 * 2.399_963 + 3.9;
+    let shade = [0.70, 0.60, 0.80][player as usize % 3];
+    let (l, c, hue) = match world.role(player) {
+        Role::Human => (0.66, 0.21, hue),
+        Role::Nation => (shade, 0.14, hue),
+        Role::Tribe => (0.85, 0.01, 1.2),
+    };
+    let fill = oklch(l, c, hue);
+    let grey = Vec3::splat(fill.dot(vec3(0.3, 0.59, 0.11)));
+    (grey.lerp(fill, 0.85), oklch(l - 0.14, c, hue))
+}
+
+pub fn color(world: &World, player: u32) -> Color {
+    let c = colors(world, player).0;
+    Color::new([c.x, c.y, c.z, 1.0])
+}
+
+pub fn dark(world: &World, player: u32) -> Color {
+    let c = colors(world, player).1;
+    Color::new([c.x, c.y, c.z, 1.0])
+}
+
+/// How the map shader paints everyone, seen by `me`.
+pub fn paints(world: &World, me: u32) -> Vec<Paint> {
+    (0..world.players.len() as u32)
+        .map(|p| {
+            let (fill, border) = colors(world, p);
+            let ally = world.allied(p, me);
+            let border = if ally {
+                border.lerp(vec3(0.0, 1.0, 0.0), 0.35)
+            } else if !world.trades(p, me) {
+                border.lerp(vec3(1.0, 0.0, 0.0), 0.35)
+            } else {
+                border
+            };
+            let relation = match () {
+                _ if p == me => vec3(0.2, 0.85, 0.3),
+                _ if ally => vec3(0.95, 0.85, 0.2),
+                _ => vec3(0.9, 0.2, 0.2),
+            };
+            Paint { fill: fill.extend(1.0), border: border.extend(1.0), relation: relation.extend(1.0) }
+        })
+        .collect()
+}
+
+/// Where a player's name is and how big its letters are, in tiles.
+#[derive(Clone, Copy, Default)]
+pub struct Label {
+    pub at: Vec2,
+    pub size: f32,
+    to: Vec2,
+    to_size: f32,
+}
+
+impl Label {
+    pub fn glide(&mut self, dt: f32) {
+        let ease = 1.0 - (-10.0 * dt).exp();
+        self.at = self.at.lerp(self.to, ease);
+        self.size += (self.to_size - self.size) * ease;
+    }
+}
+
+/// Centers each name in the largest rectangle inside the player's land.
+pub fn place(world: &World, labels: &mut Vec<Label>, me: u32) {
+    // Every other tile is close enough.
+    const STEP: u32 = 2;
+    let (w, h) = ((world.width / STEP) as usize, world.height / STEP);
+    // The area, left, top, width and height of the best rectangle for each player.
+    let mut best = vec![(0u32, 0u32, 0u32, 0u32, 0u32); world.players.len()];
+    let mut above = vec![(0u32, 0u32); w];
+    let mut open: Vec<(u32, u32)> = Vec::new();
+    for y in 0..h {
+        let row = (y * STEP * world.width) as usize;
+        for (x, cell) in above.iter_mut().enumerate() {
+            if tile::owner(world.tiles[row + x * STEP as usize]) != cell.0 {
+                *cell = (0, 0);
+            }
+        }
+        let mut last = 0;
+        #[expect(clippy::needless_range_loop, reason = "it goes one past the end")]
+        for x in 0..=w {
+            let owner = if x < w { tile::owner(world.tiles[row + x * STEP as usize]) } else { 0 };
+            // Rectangles end where the owner changes or the land above gets lower.
+            let height = match owner {
+                _ if owner != last || x == w => 0,
+                _ => above[x].1 + 1,
+            };
+            let mut start = x as u32;
+            while let Some((from, tall)) = open.pop_if(|o| o.1 >= height.max(1) || height == 0) {
+                let wide = x as u32 - from;
+                if wide * tall > best[last as usize].0 {
+                    best[last as usize] = (wide * tall, from, y + 1 - tall, wide, tall);
+                }
+                start = from;
+            }
+            last = owner;
+            if x == w || owner == 0 {
+                continue;
+            }
+            if height == 0 {
+                start = x as u32;
+            }
+            above[x] = (owner, above[x].1 + 1);
+            open.push((start, above[x].1));
+        }
+        open.clear();
+    }
+    let first = labels.is_empty();
+    labels.resize(world.players.len(), Label::default());
+    for (id, (label, b)) in labels.iter_mut().zip(best).enumerate() {
+        if b.0 == 0 {
+            label.to_size = 0.0;
+            continue;
+        }
+        let letters = name(world, id as u32, me).len() as f32;
+        let (wide, tall) = ((b.3 * STEP) as f32, (b.4 * STEP) as f32);
+        let room = (2.0 * wide / letters).min(tall / 3.0);
+        let middle = Vec2::new((b.1 * STEP) as f32 + wide / 2.0, (b.2 * STEP) as f32 + tall / 2.0);
+        label.to = middle - Vec2::new(0.0, room / 3.0);
+        label.to_size = (0.4 * room).floor().max(4.0) * (room / 4.0).min(3.0);
+        if first || label.size == 0.0 {
+            (label.at, label.size) = (label.to, label.to_size);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::Difficulty;
+
+    #[test]
+    fn names_differ_and_sit_on_their_land() {
+        let roles = [vec![Role::Nation; 70], vec![Role::Tribe; 400]].concat();
+        let mut world = World::new(1024, 512, 4, Difficulty::Easy, &roles);
+        (0..400).for_each(|_| world.step(&[]));
+        let mut names: Vec<_> = (1..=470).map(|p| name(&world, p, 0)).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), 470);
+        let mut labels = Vec::new();
+        place(&world, &mut labels, 0);
+        let mut checked = 0;
+        for (id, label) in labels.iter().enumerate().skip(1).filter(|l| l.1.size > 0.0) {
+            // Undo the nudge: the middle of the rectangle must be the player's.
+            let (x, y) = (label.at.x as u32, label.at.y as u32);
+            let near = (0..12).any(|d| world.owner((y + d) * world.width + x) == id as u32);
+            assert!(near, "the name of player {id} is off their land");
+            checked += 1;
+        }
+        assert!(checked > 50, "only {checked} names");
+    }
+}

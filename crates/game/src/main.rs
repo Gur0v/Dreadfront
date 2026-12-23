@@ -1,148 +1,156 @@
+mod game;
+mod hud;
+mod look;
+mod menu;
+mod overlay;
+mod paint;
 mod render;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use game::Game;
+use paint::Painter;
 use render::Renderer;
-use shaders::View;
-use sim::{Order, World};
-use spirv_std::glam::{UVec2, Vec2};
+use sim::Difficulty;
+use vello::peniko::Color;
+use vello::{AaConfig, AaSupport, RenderParams, RendererOptions};
 use wgpu::CurrentSurfaceTexture as Frame;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::PhysicalKey;
 use winit::window::{Window, WindowId};
 
-const MAP: UVec2 = UVec2::new(2048, 1024);
-const TICK: Duration = Duration::from_millis(50);
-const ME: u32 = 1;
-const BOTS: std::ops::RangeInclusive<u32> = 2..=40;
-/// Share of the army each click sends.
-const ATTACK_PERCENT: u32 = 25;
-/// Pixels the mouse may move during a click before it counts as a drag.
-const DRAG_START: f32 = 6.0;
+/// Draws a match onto any texture view: the map first, then everything Vello paints.
+pub struct Canvas {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
+    map: Option<Renderer>,
+    painter: Painter,
+    vello: vello::Renderer,
+    layer: Option<(wgpu::TextureView, (u32, u32))>,
+    blitter: wgpu::util::TextureBlitter,
+}
+
+impl Canvas {
+    /// `format` must not convert to sRGB: everything is drawn in sRGB already.
+    pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let options = RendererOptions {
+            use_cpu: false,
+            antialiasing_support: AaSupport::area_only(),
+            num_init_threads: None,
+            pipeline_cache: None,
+        };
+        Self {
+            vello: vello::Renderer::new(&device, options).expect("vello's shaders compile"),
+            blitter: wgpu::util::TextureBlitterBuilder::new(&device, format)
+                .blend_state(wgpu::BlendState::ALPHA_BLENDING)
+                .build(),
+            painter: Painter::default(),
+            map: None,
+            layer: None,
+            device,
+            queue,
+            format,
+        }
+    }
+
+    pub fn draw(&mut self, game: &mut Game, dt: f32, to: &wgpu::TextureView) {
+        if std::mem::take(&mut game.fresh) || self.map.is_none() {
+            self.map = Some(Renderer::new(&self.device, self.format, &game.world));
+        }
+        let (view, paints) = (game.view(), look::paints(&game.world, game::ME));
+        let map = self.map.as_mut().expect("made above");
+        map.draw(&self.device, &self.queue, &mut game.world, &view, &paints, dt, to);
+
+        paint(&mut self.painter, game);
+        let size = (game.screen.x as u32, game.screen.y as u32);
+        if self.layer.as_ref().is_none_or(|l| l.1 != size) {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("vello"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            self.layer = Some((texture.create_view(&Default::default()), size));
+        }
+        let layer = &self.layer.as_ref().expect("made above").0;
+        let params = RenderParams {
+            base_color: Color::TRANSPARENT,
+            width: size.0,
+            height: size.1,
+            antialiasing_method: AaConfig::Area,
+        };
+        self.vello
+            .render_to_texture(&self.device, &self.queue, &self.painter.scene, layer, &params)
+            .expect("vello draws the scene");
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        self.blitter.copy(&self.device, &mut encoder, layer, to);
+        self.queue.submit([encoder.finish()]);
+    }
+}
+
+/// Paints everything over the map, and tells the game what can be clicked where.
+pub fn paint(painter: &mut Painter, game: &mut Game) {
+    painter.scene.reset();
+    painter.hits.clear();
+    overlay::draw(painter, game);
+    hud::draw(painter, game);
+    if let Some(menu) = &game.menu {
+        menu.draw(painter, game);
+    }
+    std::mem::swap(&mut game.hits, &mut painter.hits);
+}
 
 struct Gpu {
     window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    renderer: Renderer,
+    canvas: Canvas,
 }
 
 struct App {
-    world: World,
-    orders: Vec<Order>,
+    game: Game,
     gpu: Option<Gpu>,
-    started: Instant,
-    next_tick: Instant,
-    center: Vec2,
-    zoom: f32,
-    mouse: Vec2,
-    pressed_at: Option<Vec2>,
-    dragging: bool,
+    last: Instant,
 }
 
 impl App {
-    fn new() -> Self {
-        let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() as u32);
-        Self {
-            world: World::new(MAP.x, MAP.y, *BOTS.end(), seed),
-            orders: Vec::new(),
-            gpu: None,
-            started: Instant::now(),
-            next_tick: Instant::now(),
-            center: MAP.as_vec2() / 2.0,
-            zoom: 1.0,
-            mouse: Vec2::ZERO,
-            pressed_at: None,
-            dragging: false,
-        }
-    }
-
-    fn screen(&self) -> Vec2 {
-        self.gpu.as_ref().map_or(Vec2::ONE, |g| Vec2::new(g.config.width as f32, g.config.height as f32))
-    }
-
-    fn world_at(&self, pixel: Vec2) -> Vec2 {
-        self.center + (pixel - self.screen() / 2.0) / self.zoom
-    }
-
-    fn click(&mut self) {
-        let at = self.world_at(self.mouse).floor();
-        if at.cmplt(Vec2::ZERO).any() || at.cmpge(MAP.as_vec2()).any() {
-            return;
-        }
-        let at = at.y as u32 * MAP.x + at.x as u32;
-        self.orders.push(if self.world.players[ME as usize].alive() {
-            let target = tile::owner(self.world.tiles[at as usize]);
-            Order::Attack { player: ME, target, percent: ATTACK_PERCENT }
-        } else {
-            Order::Spawn { player: ME, at }
-        });
-    }
-
-    fn zoom_by(&mut self, factor: f32) {
-        // Keep what's under the mouse where it is.
-        let under = self.world_at(self.mouse);
-        self.zoom = (self.zoom * factor).clamp(0.25, 40.0);
-        self.center += under - self.world_at(self.mouse);
-    }
-
-    fn tick(&mut self) {
-        let now = Instant::now();
-        // After a long stall, slow down instead of racing to catch up.
-        self.next_tick = self.next_tick.max(now - TICK * 5);
-        while self.next_tick <= now {
-            self.next_tick += TICK;
-            let mut orders = std::mem::take(&mut self.orders);
-            orders.extend(self.world.bot_orders(BOTS));
-            self.world.step(&orders);
-        }
-    }
-
     fn redraw(&mut self) {
-        self.tick();
-        let screen = self.screen();
+        let dt = self.last.elapsed();
+        self.last = Instant::now();
+        self.game.advance(dt.as_secs_f64());
         let Some(gpu) = &mut self.gpu else { return };
-        let me = &self.world.players[ME as usize];
-        gpu.window.set_title(&if me.alive() {
-            format!("Dreadfront | {} / {} troops | {} tiles", me.troops, me.max_troops(), me.tiles)
-        } else if me.troops > 0 {
-            "Dreadfront | you were conquered".into()
-        } else {
-            "Dreadfront | click free land to spawn".into()
-        });
         let frame = match gpu.surface.get_current_texture() {
             Frame::Success(frame) => frame,
-            Frame::Timeout | Frame::Occluded => return std::thread::sleep(TICK),
+            Frame::Timeout | Frame::Occluded => return std::thread::sleep(Duration::from_millis(50)),
             Frame::Suboptimal(frame) => {
                 drop(frame);
-                return gpu.surface.configure(&gpu.device, &gpu.config);
+                return gpu.surface.configure(&gpu.canvas.device, &gpu.config);
             }
-            Frame::Outdated | Frame::Lost => return gpu.surface.configure(&gpu.device, &gpu.config),
+            Frame::Outdated | Frame::Lost => return gpu.surface.configure(&gpu.canvas.device, &gpu.config),
             Frame::Validation => unreachable!("no error scope is open, so wgpu panics first"),
         };
-        let view = View {
-            center: self.center,
-            screen,
-            map: MAP,
-            zoom: self.zoom,
-            time: self.started.elapsed().as_secs_f32(),
-        };
-        let target = frame.texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(gpu.config.view_formats[0]),
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(gpu.canvas.format),
             ..Default::default()
         });
-        gpu.renderer.draw(&gpu.device, &gpu.queue, &mut self.world, &view, &target);
+        gpu.canvas.draw(&mut self.game, dt.as_secs_f32(), &view);
         gpu.window.pre_present_notify();
-        gpu.queue.present(frame);
+        gpu.canvas.queue.present(frame);
     }
 }
 
-async fn open(event_loop: &ActiveEventLoop, world: &World) -> Gpu {
+async fn open(event_loop: &ActiveEventLoop) -> Gpu {
     let attributes =
         Window::default_attributes().with_title("Dreadfront").with_inner_size(PhysicalSize::new(1600, 900));
     let window = Arc::new(event_loop.create_window(attributes).expect("a window"));
@@ -163,18 +171,19 @@ async fn open(event_loop: &ActiveEventLoop, world: &World) -> Gpu {
     let mut config = surface
         .get_default_config(&adapter, size.width.max(1), size.height.max(1))
         .expect("a surface format");
-    // The shaders output linear light.
-    config.view_formats = vec![config.format.add_srgb_suffix()];
+    let format = config.format.remove_srgb_suffix();
+    config.view_formats = vec![format];
     surface.configure(&device, &config);
-    let renderer = Renderer::new(&device, config.view_formats[0], world);
-    Gpu { window, surface, config, device, queue, renderer }
+    Gpu { window, surface, config, canvas: Canvas::new(device, queue, format) }
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gpu.is_none() {
-            self.gpu = Some(pollster::block_on(open(event_loop, &self.world)));
-            self.next_tick = Instant::now();
+            let gpu = pollster::block_on(open(event_loop));
+            self.game.resize(gpu.window.inner_size(), gpu.window.scale_factor());
+            self.gpu = Some(gpu);
+            self.last = Instant::now();
         }
     }
 
@@ -183,36 +192,19 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.redraw(),
             WindowEvent::Resized(size) => {
+                self.game.resize(size, self.game.scale);
                 let Some(gpu) = &mut self.gpu else { return };
                 (gpu.config.width, gpu.config.height) = (size.width.max(1), size.height.max(1));
-                gpu.surface.configure(&gpu.device, &gpu.config);
+                gpu.surface.configure(&gpu.canvas.device, &gpu.config);
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                let mouse = Vec2::new(position.x as f32, position.y as f32);
-                if let Some(start) = self.pressed_at {
-                    self.dragging |= mouse.distance(start) > DRAG_START;
-                    if self.dragging {
-                        self.center -= (mouse - self.mouse) / self.zoom;
-                    }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.game.scale = scale_factor,
+            WindowEvent::Focused(false) => self.game.held.clear(),
+            WindowEvent::KeyboardInput { event, .. } => {
+                if let PhysicalKey::Code(key) = event.physical_key {
+                    self.game.key(key, event.state.is_pressed());
                 }
-                self.mouse = mouse;
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
-                ElementState::Pressed => {
-                    self.pressed_at = Some(self.mouse);
-                    self.dragging = false;
-                }
-                ElementState::Released => {
-                    if self.pressed_at.take().is_some() && !self.dragging {
-                        self.click();
-                    }
-                }
-            },
-            WindowEvent::MouseWheel { delta, .. } => self.zoom_by(match delta {
-                MouseScrollDelta::LineDelta(_, y) => 1.2f32.powf(y),
-                MouseScrollDelta::PixelDelta(d) => 1.003f32.powf(d.y as f32),
-            }),
-            _ => {}
+            event => self.game.pointer(event),
         }
     }
 
@@ -224,5 +216,7 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
-    EventLoop::new().expect("a desktop session").run_app(&mut App::new()).expect("the event loop");
+    let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_secs() as u32);
+    let mut app = App { game: Game::new(seed, Difficulty::Easy), gpu: None, last: Instant::now() };
+    EventLoop::new().expect("a desktop session").run_app(&mut app).expect("the event loop");
 }

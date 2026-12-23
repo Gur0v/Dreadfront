@@ -7,12 +7,14 @@ publish.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+parley = { version = "0.14", features = ["bytemuck"] }
 pollster = "0.4"
 shaders.workspace = true
 sim.workspace = true
 spirv-std = { version = "0.11", features = ["bytemuck"] }
 tile.workspace = true
-wgpu = { version = "31", features = ["spirv"] }
+vello = "0.12"
+wgpu = { version = "30", features = ["spirv"] }
 winit = "0.30"
 
 [build-dependencies]

@@ -1,0 +1,790 @@
+//! A match as one person plays it: the world, the camera, and what their input does.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use shaders::View;
+use sim::{Difficulty, Event, Kind, Order, Role, Weapon, World};
+use spirv_std::glam::{UVec2, Vec2};
+use vello::kurbo::{Point, Rect};
+use vello::peniko::Color;
+use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::keyboard::KeyCode;
+
+use crate::look::{self, Label};
+use crate::menu::{Do, Menu};
+use crate::paint::{GREEN, Hits, ORANGE, RED, WHITE, rgb, short, troops};
+
+pub const MAP: UVec2 = UVec2::new(2048, 1024);
+pub const ME: u32 = 1;
+const NATIONS: usize = 70;
+const TRIBES: usize = 400;
+const TICK: f64 = 1.0 / sim::TICKS_PER_SECOND as f64;
+/// Pixels the mouse may move during a click before it counts as a drag.
+const DRAG_START: f32 = 10.0;
+const ZOOM: std::ops::RangeInclusive<f32> = 0.2..=20.0;
+/// How far the keys move the view, in pixels a second.
+const PAN: f32 = 1250.0;
+pub const SPEEDS: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
+
+/// What the next click on the map places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Build(Kind),
+    Warship,
+    Nuke(Weapon),
+}
+
+impl Tool {
+    /// In the order of the buttons and their number keys.
+    pub const ALL: [Tool; 10] = [
+        Tool::Build(Kind::City),
+        Tool::Build(Kind::Factory),
+        Tool::Build(Kind::Port),
+        Tool::Build(Kind::Post),
+        Tool::Build(Kind::Silo),
+        Tool::Build(Kind::Sam),
+        Tool::Warship,
+        Tool::Nuke(Weapon::Atom),
+        Tool::Nuke(Weapon::Hydrogen),
+        Tool::Nuke(Weapon::Mirv),
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tool::Build(Kind::City) => "City",
+            Tool::Build(Kind::Factory) => "Factory",
+            Tool::Build(Kind::Port) => "Port",
+            Tool::Build(Kind::Post) => "Defence post",
+            Tool::Build(Kind::Silo) => "Missile silo",
+            Tool::Build(Kind::Sam) => "SAM launcher",
+            Tool::Warship => "Warship",
+            Tool::Nuke(Weapon::Atom) => "Atom bomb",
+            Tool::Nuke(Weapon::Hydrogen) => "Hydrogen bomb",
+            Tool::Nuke(_) => "MIRV",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Tool::Build(Kind::City) => "Room for 25K more troops",
+            Tool::Build(Kind::Factory) => "Lays rails and sends trains that earn gold",
+            Tool::Build(Kind::Port) => "Sends trade ships that earn gold",
+            Tool::Build(Kind::Post) => "Makes land around it hard to take",
+            Tool::Build(Kind::Silo) => "Launches nukes",
+            Tool::Build(Kind::Sam) => "Shoots down nukes in range",
+            Tool::Warship => "Sinks boats and captures trade ships",
+            Tool::Nuke(Weapon::Atom) => "Small blast",
+            Tool::Nuke(Weapon::Hydrogen) => "Huge blast",
+            Tool::Nuke(_) => "Splits over one player's land",
+        }
+    }
+
+    pub fn price(self, world: &World) -> u64 {
+        match self {
+            Tool::Build(kind) => world.price(ME, kind),
+            Tool::Warship => world.warship_price(ME),
+            Tool::Nuke(weapon) => world.weapon_price(weapon),
+        }
+    }
+
+    /// What has to be built before this can be used.
+    pub fn needs(self) -> Option<Kind> {
+        match self {
+            Tool::Build(_) => None,
+            Tool::Warship => Some(Kind::Port),
+            Tool::Nuke(_) => Some(Kind::Silo),
+        }
+    }
+
+    /// The order a click at the tile gives, and the tile it's about, or why there is none.
+    /// `new` builds next to a building of the same kind instead of upgrading it.
+    pub fn place(self, world: &World, at: u32, new: bool) -> Result<(Order, u32), &'static str> {
+        match self {
+            Tool::Build(kind) => {
+                let mine = world.buildings.iter().filter(|b| b.kind == kind && world.owner(b.at) == ME);
+                let near = mine.filter(|b| kind != Kind::Post && world.distance(b.at, at) < 15 * 15);
+                if let Some(b) = near.min_by_key(|b| world.distance(b.at, at)).filter(|_| !new) {
+                    return world
+                        .can_upgrade(ME, b.at)
+                        .map(|()| (Order::Upgrade { player: ME, at: b.at }, b.at));
+                }
+                world.can_build(ME, kind, at).map(|site| (Order::Build { player: ME, kind, at: site }, site))
+            }
+            Tool::Warship => world.can_buy_warship(ME, at).map(|_| (Order::Warship { player: ME, at }, at)),
+            Tool::Nuke(weapon) => world
+                .can_nuke(ME, weapon, at)
+                .map(|_| (Order::Nuke { player: ME, weapon, at, flip: false }, at)),
+        }
+    }
+}
+
+/// What clicking a part of the screen does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Nothing,
+    Slide,
+    Pick(Tool),
+    Order(Order),
+    Go(Vec2),
+    Strike(u32),
+    Leaderboard,
+    Pause,
+    Speed,
+    Difficulty(Difficulty),
+    NewGame,
+    Watch,
+}
+
+pub struct LogLine {
+    pub text: String,
+    pub color: Color,
+    pub born: f64,
+}
+
+/// Text that rises from a place on the map and fades.
+pub struct Float {
+    pub at: Vec2,
+    pub text: String,
+    pub born: f64,
+    /// A battle won, not income.
+    pub battle: bool,
+}
+
+pub struct Blast {
+    pub at: Vec2,
+    pub weapon: Option<Weapon>,
+    pub born: f64,
+}
+
+struct Press {
+    at: Vec2,
+    /// What was under the mouse.
+    on: Option<Action>,
+}
+
+pub struct Game {
+    pub world: World,
+    pub orders: Vec<Order>,
+    /// Seconds since the window opened.
+    pub now: f64,
+    /// Seconds of play not simulated yet.
+    behind: f64,
+    pub paused: bool,
+    pub speed: usize,
+    pub center: Vec2,
+    pub zoom: f32,
+    /// Where the camera is flying.
+    fly: Option<Vec2>,
+    pub mouse: Vec2,
+    press: Option<Press>,
+    moved: f32,
+    /// The window's size and scale.
+    pub screen: Vec2,
+    pub scale: f64,
+    pub held: HashSet<KeyCode>,
+    /// What can be clicked, as drawn last.
+    pub hits: Hits,
+    pub menu: Option<Menu>,
+    pub tool: Option<Tool>,
+    /// The nuke's curve bows down.
+    pub flip: bool,
+    pub fleet: Vec<u32>,
+    /// Whose panel stays open.
+    pub pinned: Option<u32>,
+    /// Share of the army each attack sends, in percent.
+    pub share: u32,
+    pub toast: Option<(&'static str, f64)>,
+    pub log: VecDeque<LogLine>,
+    pub floats: Vec<Float>,
+    pub blasts: Vec<Blast>,
+    /// A frame that blinks around the screen, since when.
+    pub alarm: Option<(Color, f64)>,
+    pub leaderboard: bool,
+    /// The end screen was closed.
+    pub watching: bool,
+    pub labels: Vec<Label>,
+    next_labels: f64,
+    /// Where the troop counts on the fronts are, by attacker and target.
+    pub fronts: HashMap<(u32, u32), Vec2>,
+    /// The troop bar, gliding after the real number.
+    pub shown_troops: f64,
+    /// Someone new has to be uploaded to the GPU.
+    pub fresh: bool,
+}
+
+impl Game {
+    pub fn new(seed: u32, difficulty: Difficulty) -> Self {
+        let roles = [vec![Role::Human], vec![Role::Nation; NATIONS], vec![Role::Tribe; TRIBES]].concat();
+        Self::with(World::new(MAP.x, MAP.y, seed, difficulty, &roles))
+    }
+
+    pub fn with(world: World) -> Self {
+        let mut game = Self {
+            center: Vec2::new(world.width as f32, world.height as f32) / 2.0,
+            world,
+            orders: Vec::new(),
+            now: 0.0,
+            behind: 0.0,
+            paused: false,
+            speed: 1,
+            zoom: 1.0,
+            fly: None,
+            mouse: Vec2::ZERO,
+            press: None,
+            moved: 0.0,
+            screen: Vec2::new(1600.0, 900.0),
+            scale: 1.0,
+            held: HashSet::new(),
+            hits: Vec::new(),
+            menu: None,
+            tool: None,
+            flip: false,
+            fleet: Vec::new(),
+            pinned: None,
+            share: 20,
+            toast: None,
+            log: VecDeque::new(),
+            floats: Vec::new(),
+            blasts: Vec::new(),
+            alarm: None,
+            leaderboard: false,
+            watching: false,
+            labels: Vec::new(),
+            next_labels: 0.0,
+            fronts: HashMap::new(),
+            shown_troops: 0.0,
+            fresh: true,
+        };
+        game.fit();
+        game
+    }
+
+    /// Shows the whole map.
+    fn fit(&mut self) {
+        self.zoom = (self.screen / self.size()).min_element() * 0.9;
+    }
+
+    pub fn size(&self) -> Vec2 {
+        Vec2::new(self.world.width as f32, self.world.height as f32)
+    }
+
+    pub fn resize(&mut self, size: PhysicalSize<u32>, scale: f64) {
+        self.screen = Vec2::new(size.width.max(1) as f32, size.height.max(1) as f32);
+        self.scale = scale;
+        if self.world.spawning() {
+            self.fit();
+        }
+    }
+
+    pub fn me(&self) -> &sim::Player {
+        &self.world.players[ME as usize]
+    }
+
+    pub fn view(&self) -> View {
+        View {
+            center: self.center,
+            screen: self.screen,
+            map: UVec2::new(self.world.width, self.world.height),
+            zoom: self.zoom,
+            time: self.now as f32,
+            hover: self.hover().map_or(0, |t| self.world.owner(t)),
+            relations: self.held.contains(&KeyCode::Space) as u32,
+            pad: UVec2::ZERO,
+        }
+    }
+
+    pub fn world_at(&self, pixel: Vec2) -> Vec2 {
+        self.center + (pixel - self.screen / 2.0) / self.zoom
+    }
+
+    pub fn pixel_of(&self, world: Vec2) -> Point {
+        let p = (world - self.center) * self.zoom + self.screen / 2.0;
+        Point::new(p.x as f64, p.y as f64)
+    }
+
+    pub fn middle_of(&self, tile: u32) -> Vec2 {
+        Vec2::new((tile % self.world.width) as f32 + 0.5, (tile / self.world.width) as f32 + 0.5)
+    }
+
+    pub fn mouse_point(&self) -> Point {
+        Point::new(self.mouse.x as f64, self.mouse.y as f64)
+    }
+
+    /// What's under the mouse on the screen itself.
+    pub fn under_mouse(&self) -> Option<Action> {
+        let at = self.mouse_point();
+        self.hits.iter().rev().find(|(rect, _): &&(Rect, _)| rect.contains(at)).map(|h| h.1)
+    }
+
+    /// The tile under the mouse, unless a panel is.
+    pub fn hover(&self) -> Option<u32> {
+        let at = self.world_at(self.mouse).floor();
+        let on_map = at.cmpge(Vec2::ZERO).all() && at.cmplt(self.size()).all();
+        (on_map && self.under_mouse().is_none() && self.menu.is_none())
+            .then(|| at.y as u32 * self.world.width + at.x as u32)
+    }
+
+    /// The troops an attack sends.
+    pub fn sends(&self) -> u64 {
+        self.me().troops * self.share as u64 / 100
+    }
+
+    /// How far the time is into the next tick, 0 to 1.
+    pub fn partial(&self) -> f64 {
+        if self.paused { 0.0 } else { (self.behind / TICK).min(1.0) }
+    }
+
+    fn say(&mut self, what: &'static str) {
+        self.toast = Some((what, self.now));
+    }
+
+    // --- Time ---
+
+    pub fn advance(&mut self, dt: f64) {
+        self.now += dt;
+        self.move_camera(dt as f32);
+        if !self.paused {
+            // After a long stall, slow down instead of racing to catch up.
+            self.behind = (self.behind + dt * SPEEDS[self.speed]).min(3.0 * TICK);
+            while self.behind >= TICK {
+                self.behind -= TICK;
+                self.tick();
+            }
+        } else if self.world.spawning() {
+            self.paused = false;
+        }
+        let now = self.now;
+        self.toast = self.toast.filter(|t| now < t.1 + 2.0);
+        self.alarm = self.alarm.filter(|a| now < a.1 + 3.2);
+        self.log.retain(|l| now < l.born + 8.0);
+        self.floats.retain(|f| now < f.born + if f.battle { 2.5 } else { 1.5 });
+        self.blasts.retain(|b| now < b.born + 1.5);
+
+        if now >= self.next_labels {
+            self.next_labels = now + 3.0;
+            look::place(&self.world, &mut self.labels, ME);
+        }
+        self.labels.iter_mut().for_each(|l| l.glide(dt as f32));
+        let real = self.me().troops as f64;
+        self.shown_troops += (real - self.shown_troops) * (1.0 - (-dt * 15.0).exp());
+
+        let mut fronts = HashMap::new();
+        for a in self.world.attacks.iter().filter(|a| a.player == ME || a.target == ME) {
+            let Some((x, y)) = a.middle(self.world.width) else { continue };
+            let to = Vec2::new(x, y);
+            let from = self.fronts.get(&(a.player, a.target)).copied().unwrap_or(to);
+            fronts.insert((a.player, a.target), from.lerp(to, 1.0 - (-dt as f32 * 8.0).exp()));
+        }
+        self.fronts = fronts;
+    }
+
+    fn move_camera(&mut self, dt: f32) {
+        let held = |keys: [KeyCode; 2]| keys.iter().any(|k| self.held.contains(k)) as u32 as f32;
+        let x = held([KeyCode::KeyD, KeyCode::ArrowRight]) - held([KeyCode::KeyA, KeyCode::ArrowLeft]);
+        let y = held([KeyCode::KeyS, KeyCode::ArrowDown]) - held([KeyCode::KeyW, KeyCode::ArrowUp]);
+        let zoom = held([KeyCode::KeyE, KeyCode::Equal]) - held([KeyCode::KeyQ, KeyCode::Minus]);
+        // Shift gives these keys other meanings.
+        let pan = if self.shift() { Vec2::ZERO } else { Vec2::new(x, y) };
+        if pan != Vec2::ZERO || zoom != 0.0 {
+            self.fly = None;
+            self.center += pan * PAN * dt / self.zoom;
+            self.zoom_by((zoom * dt * 4.0).exp(), self.screen / 2.0);
+        }
+        if let Some(to) = self.fly {
+            let step = (to - self.center) * (1.0 - (-3.5 * dt).exp());
+            self.center += step.clamp_length_max(940.0 * dt);
+            if self.center.distance(to) < 2.0 {
+                self.fly = None;
+            }
+        }
+        self.center = self.center.clamp(Vec2::ZERO, self.size());
+    }
+
+    fn shift(&self) -> bool {
+        self.held.contains(&KeyCode::ShiftLeft) || self.held.contains(&KeyCode::ShiftRight)
+    }
+
+    fn zoom_by(&mut self, factor: f32, around: Vec2) {
+        // Keep what's there where it is.
+        let under = self.world_at(around);
+        self.zoom = (self.zoom * factor).clamp(*ZOOM.start(), *ZOOM.end());
+        self.center = (self.center + under - self.world_at(around)).clamp(Vec2::ZERO, self.size());
+    }
+
+    fn tick(&mut self) {
+        let spawning = self.world.spawning();
+        let orders = std::mem::take(&mut self.orders);
+        self.world.step(&orders);
+        if spawning && !self.world.spawning() {
+            self.leaderboard = true;
+            self.zoom = 8.0;
+            self.fly = Some(self.middle_of(self.me().home));
+            self.next_labels = 0.0;
+        }
+        if !self.me().alive() {
+            (self.tool, self.menu) = (None, None);
+        }
+        let ships = &self.world.warships;
+        self.fleet.retain(|id| ships.iter().any(|s| s.id == *id));
+        for event in std::mem::take(&mut self.world.events) {
+            self.notice(event);
+        }
+    }
+
+    fn write(&mut self, color: Color, text: String) {
+        self.log.push_front(LogLine { text, color, born: self.now });
+        self.log.truncate(8);
+    }
+
+    fn notice(&mut self, event: Event) {
+        let name = |p: u32| look::name(&self.world, p, ME);
+        match event {
+            Event::Attacked { by, target: ME, troops: sent } if self.world.role(by) != Role::Tribe => {
+                let text = format!("{} attacks you with {}", name(by), troops(sent));
+                let big = sent * 5 >= self.me().troops;
+                self.write(RED, text);
+                if big && self.alarm.is_none() {
+                    self.alarm = Some((ORANGE, self.now));
+                }
+            }
+            Event::Conquered { winner: ME, loser, gold } => {
+                let label = self.labels.get(loser as usize).copied().unwrap_or_default();
+                let text = format!("You conquered {} and took {} gold", name(loser), short(gold));
+                self.write(GREEN, text);
+                let text = format!("+ {}", short(gold));
+                self.floats.push(Float { at: label.at, text, born: self.now, battle: true });
+            }
+            Event::Income { player: ME, at, gold } => {
+                let (at, text) = (self.middle_of(at), format!("+ {}", short(gold)));
+                self.floats.push(Float { at, text, born: self.now, battle: false });
+            }
+            Event::Launched { by, weapon, at } if self.world.owner(at) == ME && by != ME => {
+                let what = if weapon == Weapon::Atom { "an atom bomb" } else { "a huge nuke" };
+                self.write(rgb(0xfacc15), format!("{} launched {what} at you", name(by)));
+            }
+            Event::Blast { weapon, at } => {
+                self.blasts.push(Blast { at: self.middle_of(at), weapon: Some(weapon), born: self.now });
+            }
+            Event::Intercepted { at } | Event::ShipLost { at } | Event::BuildingLost { at } => {
+                self.blasts.push(Blast { at: self.middle_of(at), weapon: None, born: self.now });
+            }
+            Event::Allied { a, b } if a == ME || b == ME => {
+                self.write(GREEN, format!("You and {} are now allies", name(if a == ME { b } else { a })));
+            }
+            Event::Refused { by, from: ME } => {
+                self.write(WHITE, format!("{} refused your alliance", name(by)))
+            }
+            Event::Betrayed { by, ally: ME } => {
+                self.write(RED, format!("{} betrayed you", name(by)));
+                self.alarm = Some((rgb(0xee0000), self.now));
+            }
+            Event::Betrayed { by: ME, ally } => {
+                self.write(ORANGE, format!("You betrayed {}: you're a traitor for 30 seconds", name(ally)));
+            }
+            Event::Expired { a, b } if a == ME || b == ME => {
+                let other = name(if a == ME { b } else { a });
+                self.write(WHITE, format!("Your alliance with {other} ended"));
+            }
+            Event::Gift { from, to: ME, troops: sent, gold } => {
+                let what = if sent > 0 {
+                    format!("{} troops", troops(sent))
+                } else {
+                    format!("{} gold", short(gold))
+                };
+                self.write(GREEN, format!("{} sent you {what}", name(from)));
+            }
+            Event::Targeted { by, who } if self.world.allied(by, ME) => {
+                self.write(WHITE, format!("{} wants help against {}", name(by), name(who)));
+            }
+            _ => {}
+        }
+    }
+
+    // --- Input ---
+
+    pub fn pointer(&mut self, event: WindowEvent) {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let mouse = Vec2::new(position.x as f32, position.y as f32);
+                let step = mouse - self.mouse;
+                self.mouse = mouse;
+                let Some(press) = &self.press else { return };
+                self.moved = self.moved.max((mouse - press.at).abs().element_sum());
+                match press.on {
+                    Some(Action::Slide) => self.slide(),
+                    None if self.menu.is_none() => {
+                        self.fly = None;
+                        self.center = (self.center - step / self.zoom).clamp(Vec2::ZERO, self.size());
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                self.press = Some(Press { at: self.mouse, on: self.under_mouse() });
+                self.moved = 0.0;
+                if self.under_mouse() == Some(Action::Slide) {
+                    self.slide();
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                let Some(press) = self.press.take() else { return };
+                if self.moved < DRAG_START {
+                    self.click(press.on);
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
+                if self.menu.take().is_some() {
+                    return;
+                }
+                if self.tool.take().is_some() || !std::mem::take(&mut self.fleet).is_empty() {
+                    return;
+                }
+                if let Some(tile) = self.hover().filter(|_| self.me().alive()) {
+                    self.menu = Some(Menu::new(self.mouse_point(), tile, self.screen, self.scale));
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } => {
+                self.upgrade_near_mouse();
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let up = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y * 100.0,
+                    MouseScrollDelta::PixelDelta(d) => d.y as f32,
+                };
+                if self.shift() {
+                    self.change_share(up.signum() as i32 * 10);
+                } else if up.abs() >= 2.0 {
+                    (self.fly, self.menu) = (None, None);
+                    self.zoom_by(1.0 / (1.0 - up.clamp(-500.0, 500.0) / 600.0), self.mouse);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn slide(&mut self) {
+        let track = self.hits.iter().find(|h| h.1 == Action::Slide);
+        let Some((track, _)) = track else { return };
+        let share = (self.mouse.x as f64 - track.x0) / track.width();
+        self.share = (share * 100.0).round().clamp(1.0, 100.0) as u32;
+    }
+
+    fn change_share(&mut self, by: i32) {
+        // From 1%, the first step up lands on 10%.
+        let from = if self.share == 1 && by > 0 { 0 } else { self.share as i32 };
+        self.share = (from + by).clamp(1, 100) as u32;
+    }
+
+    fn click(&mut self, on: Option<Action>) {
+        if let Some(menu) = self.menu.take() {
+            match menu.click(self) {
+                Some(Do::Open(page)) => self.menu = Some(menu.open(page)),
+                Some(Do::Order(order)) => self.orders.push(order),
+                Some(Do::Info(who)) => self.pinned = Some(who),
+                Some(Do::Ignore) => self.menu = Some(menu),
+                None => {}
+            }
+            return;
+        }
+        if let Some(action) = on {
+            return self.act(action);
+        }
+        self.pinned = None;
+        let Some(at) = self.hover() else { return };
+        if self.world.spawning() {
+            return self.orders.push(Order::Spawn { player: ME, at });
+        }
+        if !self.me().alive() {
+            return;
+        }
+        if self.tool.is_some() {
+            return self.place(at);
+        }
+        if !self.fleet.is_empty() {
+            let ships = std::mem::take(&mut self.fleet);
+            self.orders.extend(ships.into_iter().map(|ship| Order::MoveWarship { player: ME, ship, at }));
+            return;
+        }
+        let near = |s: &&sim::Warship| s.player == ME && self.world.distance(s.at, at) <= 6 * 6;
+        if let Some(ship) = self.world.warships.iter().find(near) {
+            return self.fleet.push(ship.id);
+        }
+        let held = |k| self.held.contains(&k);
+        if held(KeyCode::ControlLeft) || held(KeyCode::ControlRight) {
+            let menu = Menu::new(self.mouse_point(), at, self.screen, self.scale);
+            return self.menu = Some(menu.open(crate::menu::Page::Build));
+        }
+        if tile::is_land(self.world.tiles[at as usize]) && self.world.owner(at) != ME {
+            self.strike(at);
+        }
+    }
+
+    /// Attacks the owner of the tile, over land if possible, else by boat.
+    fn strike(&mut self, at: u32) {
+        let target = self.world.owner(at);
+        if let Err(why) = self.world.can_attack(ME, target) {
+            return self.say(why);
+        }
+        if self.world.in_reach(ME, at) {
+            self.orders.push(Order::Attack { player: ME, target, troops: self.sends() });
+        } else {
+            self.sail(at);
+        }
+    }
+
+    fn sail(&mut self, to: u32) {
+        match self.world.can_sail(ME, to) {
+            Ok(()) => self.orders.push(Order::Boat { player: ME, to, troops: self.sends() }),
+            Err(why) => self.say(why),
+        }
+    }
+
+    fn place(&mut self, at: u32) {
+        let Some(tool) = self.tool else { return };
+        match tool.place(&self.world, at, self.held.contains(&KeyCode::KeyH)) {
+            Ok((mut order, _)) => {
+                if let Order::Nuke { flip, weapon, .. } = &mut order {
+                    *flip = self.flip;
+                    // Bombs stay picked for the next one.
+                    if *weapon == Weapon::Mirv {
+                        self.tool = None;
+                    }
+                } else {
+                    self.tool = None;
+                }
+                self.orders.push(order);
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    fn upgrade_near_mouse(&mut self) {
+        let Some(at) = self.hover() else { return };
+        let mine = self.world.buildings.iter().filter(|b| self.world.owner(b.at) == ME);
+        let able = mine.filter(|b| self.world.can_upgrade(ME, b.at).is_ok());
+        let near = able.min_by_key(|b| self.world.distance(b.at, at));
+        if let Some(b) = near.filter(|b| self.world.distance(b.at, at) <= 15 * 15) {
+            self.orders.push(Order::Upgrade { player: ME, at: b.at });
+        }
+    }
+
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Nothing | Action::Slide => {}
+            Action::Pick(tool) => self.pick(tool),
+            Action::Order(order) => self.orders.push(order),
+            Action::Go(to) => self.fly = Some(to),
+            Action::Strike(target) => self.hit_back(target),
+            Action::Leaderboard => self.leaderboard ^= true,
+            Action::Pause => self.paused ^= true,
+            Action::Speed => self.speed = (self.speed + 1) % SPEEDS.len(),
+            Action::Watch => self.watching = true,
+            Action::NewGame => self.restart(self.world.difficulty),
+            Action::Difficulty(difficulty) => self.restart(difficulty),
+        }
+    }
+
+    fn restart(&mut self, difficulty: Difficulty) {
+        let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis() as u32);
+        let (now, screen, scale, mouse, share) = (self.now, self.screen, self.scale, self.mouse, self.share);
+        *self = Self { now, screen, scale, mouse, share, ..Self::new(seed, difficulty) };
+        self.fit();
+    }
+
+    /// Picks what to place, or puts it back.
+    fn pick(&mut self, tool: Tool) {
+        let ready = self.me().alive() && self.tool != Some(tool);
+        self.tool = ready.then_some(tool);
+        self.menu = None;
+    }
+
+    fn hit_back(&mut self, target: u32) {
+        if self.world.can_attack(ME, target).is_ok() {
+            self.orders.push(Order::Attack { player: ME, target, troops: self.sends() });
+        }
+    }
+
+    pub fn key(&mut self, key: KeyCode, pressed: bool) {
+        if !pressed {
+            self.held.remove(&key);
+            return;
+        }
+        if !self.held.insert(key) {
+            return;
+        }
+        let digits = [
+            KeyCode::Digit1,
+            KeyCode::Digit2,
+            KeyCode::Digit3,
+            KeyCode::Digit4,
+            KeyCode::Digit5,
+            KeyCode::Digit6,
+            KeyCode::Digit7,
+            KeyCode::Digit8,
+            KeyCode::Digit9,
+            KeyCode::Digit0,
+        ];
+        if let Some(i) = digits.iter().position(|d| *d == key) {
+            return self.pick(Tool::ALL[i]);
+        }
+        match key {
+            KeyCode::KeyT => return self.change_share(-10),
+            KeyCode::KeyY => return self.change_share(10),
+            KeyCode::KeyU => return self.flip ^= true,
+            KeyCode::KeyP => return self.paused ^= true,
+            KeyCode::Comma => return self.speed = self.speed.saturating_sub(1),
+            KeyCode::Period => return self.speed = (self.speed + 1).min(SPEEDS.len() - 1),
+            KeyCode::KeyC if self.me().alive() => {
+                let (x, y) = self.me().center().expect("alive");
+                return self.fly = Some(Vec2::new(x as f32, y as f32));
+            }
+            KeyCode::KeyX => {
+                let mine = self.world.warships.iter().filter(|s| s.player == ME);
+                return self.fleet = mine.map(|s| s.id).collect();
+            }
+            KeyCode::KeyR if self.shift() => {
+                let foe = self
+                    .world
+                    .attacks
+                    .iter()
+                    .rev()
+                    .find(|a| a.target == ME && self.world.role(a.player) != Role::Tribe);
+                if let Some(target) = foe.map(|a| a.player) {
+                    self.hit_back(target);
+                }
+                return;
+            }
+            KeyCode::Escape => {
+                // The topmost thing goes first.
+                if self.tool.take().is_none() && self.menu.take().is_none() {
+                    self.fleet.clear();
+                    self.pinned = None;
+                }
+                return;
+            }
+            _ => {}
+        }
+        let Some(at) = self.hover().filter(|_| self.me().alive()) else { return };
+        let who = self.world.owner(at);
+        let someone = who != tile::NOBODY && who != ME;
+        match key {
+            KeyCode::KeyB if who != ME => self.sail(at),
+            KeyCode::KeyG if who != ME => self.strike(at),
+            KeyCode::Enter => self.place(at),
+            KeyCode::KeyK if someone => match self.world.can_ally(ME, who) {
+                Ok(()) => self.orders.push(Order::Ally { player: ME, with: who }),
+                Err(why) => self.say(why),
+            },
+            KeyCode::KeyL if someone => self.orders.push(Order::Betray { player: ME, ally: who }),
+            KeyCode::KeyN if someone => self.orders.push(Order::Target { player: ME, who }),
+            KeyCode::KeyJ if someone => {
+                self.orders.push(Order::Give { player: ME, to: who, troops: self.me().troops / 3, gold: 0 });
+            }
+            KeyCode::KeyO if someone => {
+                self.orders.push(Order::Give { player: ME, to: who, troops: 0, gold: self.me().gold / 3 });
+            }
+            _ => {}
+        }
+    }
+}
