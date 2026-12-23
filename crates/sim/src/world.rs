@@ -167,7 +167,7 @@ impl World {
             Order::Build { player, kind, at } => self.build(player, kind, at),
             Order::Upgrade { player, at } => self.upgrade(player, at),
             Order::Demolish { player, at } => self.demolish(player, at),
-            Order::Nuke { player, weapon, at, flip } => self.launch(player, weapon, at, flip),
+            Order::Nuke { player, weapon, at } => self.launch(player, weapon, at),
             Order::Warship { player, at } => self.buy_warship(player, at),
             Order::MoveWarship { player, ship, at } => self.order_warship(player, ship, at),
             Order::Ally { player, with } => self.ally(player, with),

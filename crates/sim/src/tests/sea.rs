@@ -58,6 +58,63 @@ fn ports_trade_and_warships_steal() {
 }
 
 #[test]
+fn warships_fire_one_shell_at_each_boat() {
+    let mut w = cold_war();
+    w.buy_warship(1, at(125, 60));
+    w.warships[0].at = at(125, 60);
+    for id in 900..902 {
+        let path = vec![at(145, id - 840); 60];
+        w.boats.push(Boat { id, path, player: 2, troops: 5_000, home: false });
+    }
+    let mut fired = Vec::new();
+    for _ in 0..50 {
+        w.tick += 1;
+        w.move_warships();
+        for s in &w.shells {
+            if !fired.contains(&(s.fired, s.ship)) {
+                fired.push((s.fired, s.ship));
+            }
+        }
+    }
+    assert!(w.boats.is_empty(), "both sank");
+    assert_eq!(fired.len(), 2, "{fired:?}");
+    assert!(fired[1].0 - fired[0].0 >= 20, "it reloads: {fired:?}");
+}
+
+#[test]
+fn warships_split_up_to_chase_trade_ships() {
+    let mut w = cold_war();
+    for y in [60, 62] {
+        w.buy_warship(1, at(125, y));
+    }
+    w.warships[0].at = at(110, 60);
+    w.warships[1].at = at(118, 60);
+    let trader = |id, x| TradeShip {
+        id,
+        player: 2,
+        from: 0,
+        to: at(130, 5),
+        path: vec![at(x, 60); 50].into(),
+        step: 0,
+        sailed: 30,
+        captured: false,
+    };
+    // The second ship is nearer to both.
+    w.trade = vec![trader(900, 130), trader(901, 140)];
+    let prey = |w: &World| [w.warships[0].prey, w.warships[1].prey];
+    w.move_warships();
+    w.move_warships();
+    assert_eq!(prey(&w), [Some(901), Some(900)], "one each");
+    w.trade.pop();
+    w.move_warships();
+    assert_eq!(prey(&w), [None, Some(900)], "the other one keeps watch");
+    w.warships[1].docking = true;
+    w.warships[1].health = 100.0;
+    w.move_warships();
+    assert_eq!(prey(&w)[0], Some(900), "it takes over when the first goes for repairs");
+}
+
+#[test]
 fn a_damaged_warship_patrols_on_once_its_last_port_is_gone() {
     let mut w = cold_war();
     w.step(&[Order::Warship { player: 1, at: at(125, 60) }]);

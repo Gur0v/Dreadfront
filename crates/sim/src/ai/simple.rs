@@ -379,7 +379,6 @@ impl World {
             player,
             weapon,
             at,
-            flip: salt & 1 == 0,
         })
     }
 

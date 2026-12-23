@@ -157,6 +157,19 @@ fn losing_ends_the_match_and_a_new_one_can_start() {
 }
 
 #[test]
+fn the_clock_stops_while_the_result_is_up() {
+    let mut game = Game::playing();
+    game.world.winner = Some(ME);
+    game.run(0.5);
+    let end = game.world.tick;
+    game.run(5.0);
+    assert_eq!(game.world.tick, end);
+    game.press(Action::Watch);
+    game.run(1.0);
+    assert!(game.world.tick > end, "it goes on when you keep playing");
+}
+
+#[test]
 fn the_mouse_only_points_at_what_it_is_over() {
     let mut game = Game::playing();
     game.pointer(&WindowEvent::CursorLeft { device_id: DeviceId::dummy() });
@@ -196,7 +209,8 @@ fn panels_never_overlap() {
         let screen = winit::dpi::PhysicalSize::new(w * scale, h * scale);
         let mut start = Game::new(5, Difficulty::Medium);
         start.resize(screen, scale as f64);
-        apart(&mut start, 2);
+        apart(&mut start, 1);
+        assert!(start.hits.iter().all(|h| h.1 != Action::Leaderboard), "nobody to rank yet");
 
         let mut game = Game::playing();
         game.resize(screen, scale as f64);

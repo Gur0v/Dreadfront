@@ -95,7 +95,8 @@ pub struct Shell {
     pub to: u32,
     pub fired: u32,
     pub lands: u32,
-    ship: u32,
+    /// Who it's meant for. It never misses.
+    pub ship: u32,
     by: u32,
     damage: f64,
 }
@@ -424,22 +425,32 @@ impl World {
         boat.or_else(warship).or_else(|| self.trade.iter().find(|t| t.id == id).map(|t| t.player))
     }
 
-    /// The best target in sight: boats, then warships, then trade ships, the nearest first.
+    /// The best target in sight: boats, then warships, then boats that a shell is about to sink,
+    /// then trade ships, the nearest first.
+    /// Leaves trade ships to whichever ship of the fleet is nearest of those after them.
     fn prey(&self, ship: &Warship) -> Option<(u32, u32)> {
         let foe = |p: u32| p != ship.player && !self.allied(p, ship.player);
         let sight = |at: u32, rank: u32, id: u32| {
             let far = self.distance(ship.at, at);
             (far <= SIGHT * SIGHT).then_some((rank, far, id))
         };
-        let boats = self.boats.iter().filter(|b| foe(b.player)).filter_map(|b| sight(b.at(), 0, b.id));
+        let boats = self.boats.iter().filter(|b| foe(b.player)).filter_map(|b| {
+            let doomed = self.shells.iter().any(|s| s.ship == b.id);
+            sight(b.at(), if doomed { 2 } else { 0 }, b.id)
+        });
         let warships = self.warships.iter().filter(|s| foe(s.player)).filter_map(|s| sight(s.at, 1, s.id));
+        let taken = |id: u32, at: u32| {
+            let far = (self.distance(ship.at, at), ship.id);
+            let fleet = self.warships.iter().filter(|s| s.player == ship.player && !s.docking);
+            fleet.filter(|s| s.prey == Some(id)).any(|s| (self.distance(s.at, at), s.id) < far)
+        };
         let has_port = self.players[ship.player as usize].finished[Kind::Port as usize] > 0;
         let trade = self
             .trade
             .iter()
             .filter(|t| has_port && foe(t.player) && foe(self.owner(t.to)))
             .filter(|t| self.distance(ship.post, t.at()) <= 100 * 100 && t.sailed > 20)
-            .filter_map(|t| sight(t.at(), 2, t.id));
+            .filter_map(|t| sight(t.at(), 3, t.id).filter(|_| !taken(t.id, t.at())));
         boats.chain(warships).chain(trade).min().map(|(rank, _, id)| (rank, id))
     }
 
@@ -488,8 +499,8 @@ impl World {
                     by: ship.id,
                     damage: power as f64 * (1.0 + 0.2 * ship.stripes as f64),
                 });
-                ship.loaded = self.tick + if rank == 0 { 1 } else { SHOT_TICKS };
-            } else if rank == 2 && !ship.docking {
+                ship.loaded = self.tick + SHOT_TICKS;
+            } else if rank == 3 && !ship.docking {
                 if self.distance(ship.at, at) <= CAPTURE_RANGE * CAPTURE_RANGE {
                     self.capture(ship, id);
                     return;
@@ -552,7 +563,8 @@ impl World {
 
     fn land_shells(&mut self) {
         let mut shells = std::mem::take(&mut self.shells);
-        shells.retain(|s| {
+        shells.retain_mut(|s| {
+            s.to = self.ship_at(s.ship).unwrap_or(s.to);
             if self.tick < s.lands {
                 return true;
             }

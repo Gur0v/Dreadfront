@@ -287,11 +287,24 @@ impl Painter {
         color: Color,
         rim: Option<(f64, Color)>,
     ) {
+        self.turned(icon, at, size, 0.0, color, rim);
+    }
+
+    /// The same turned clockwise, in radians.
+    pub fn turned(
+        &mut self,
+        icon: Icon,
+        at: impl Into<Point>,
+        size: f64,
+        turn: f64,
+        color: Color,
+        rim: Option<(f64, Color)>,
+    ) {
         let path = self
             .icons
             .entry(icon)
             .or_insert_with(|| BezPath::from_svg(icon.path()).expect("the icons are valid"));
-        let transform = Affine::translate(at.into().to_vec2()) * Affine::scale(size);
+        let transform = Affine::translate(at.into().to_vec2()) * Affine::rotate(turn) * Affine::scale(size);
         if let Some((width, color)) = rim {
             self.scene.stroke(&Stroke::new(2.0 * width / size), transform, color, None, path);
         }

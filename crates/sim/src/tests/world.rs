@@ -57,7 +57,7 @@ fn bad_orders_change_nothing() {
             Order::Build { player, kind: Kind::Port, at },
             Order::Upgrade { player, at },
             Order::Demolish { player, at },
-            Order::Nuke { player, weapon: Weapon::Atom, at, flip: true },
+            Order::Nuke { player, weapon: Weapon::Atom, at },
             Order::Warship { player, at },
             Order::MoveWarship { player, ship: other, at },
             Order::Ally { player, with: other },
@@ -68,7 +68,7 @@ fn bad_orders_change_nothing() {
             Order::Target { player, who: other },
         ]);
     }
-    orders.push(Order::Nuke { player: 1, weapon: Weapon::Warhead, at: at(200, 60), flip: false });
+    orders.push(Order::Nuke { player: 1, weapon: Weapon::Warhead, at: at(200, 60) });
     w.step(&orders);
     same.step(&[]);
     assert_eq!(w.checksum(), same.checksum());

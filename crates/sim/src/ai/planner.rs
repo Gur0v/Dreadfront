@@ -505,20 +505,15 @@ impl World {
             .or_else(|| raise(None))
     }
 
-    /// The tubes that would shoot at a nuke fired now, on the arc where there are fewer, and
-    /// whether that's the flipped one.
-    fn guards(&self, player: u32, from: u32, to: u32) -> (usize, bool) {
+    /// The tubes that would shoot at a nuke fired now.
+    fn guards(&self, player: u32, from: u32, to: u32) -> usize {
         let foe = |b: &&crate::Building| {
             let owner = self.owner(b.at);
             b.kind == Kind::Sam && b.done <= self.tick && owner != player && !self.allied(player, owner)
         };
-        let sams: Vec<_> = self.buildings.iter().filter(foe).collect();
-        let on = |flip| {
-            let path = self.flight(from, to, flip);
-            sams.iter().map(|sam| self.shots(sam, (from, to), &path, self.tick)).sum::<usize>()
-        };
-        let (up, down) = (on(false), on(true));
-        (up.min(down), down < up)
+        let path = self.flight(from, to);
+        let sams = self.buildings.iter().filter(foe);
+        sams.map(|sam| self.shots(sam, (from, to), &path, self.tick)).sum()
     }
 
     /// Nukes where they do far more harm than they cost: the largest cities, or the SAMs that
@@ -596,8 +591,8 @@ impl World {
                 let rate = |count: usize| reason * harm / (price as f64 * count as f64 / 4.0);
                 // Working out who could shoot takes longest.
                 let Some(silo) = silo.filter(|_| soon >= price && rate(1) > best.0) else { continue };
-                let (shots, flip) = if weapon == Weapon::Mirv {
-                    (0, false)
+                let shots = if weapon == Weapon::Mirv {
+                    0
                 } else {
                     *guards.get_or_insert_with(|| self.guards(player, silo, goal.at))
                 };
@@ -608,15 +603,15 @@ impl World {
                 let count = shots + 1;
                 let able = count <= tubes && price * count as u64 <= soon;
                 if able && rate(count) > best.0 && clear(weapon, goal.at) {
-                    best = (rate(count), Some((weapon, goal.at, count, flip)));
+                    best = (rate(count), Some((weapon, goal.at, count)));
                 }
             }
         }
-        let Some((weapon, at, count, flip)) = best.1 else { return (Vec::new(), false) };
+        let Some((weapon, at, count)) = best.1 else { return (Vec::new(), false) };
         if self.weapon_price(weapon) * count as u64 > me.gold {
             return (Vec::new(), true);
         }
-        ((0..count).map(|_| Order::Nuke { player, weapon, at, flip }).collect(), false)
+        ((0..count).map(|_| Order::Nuke { player, weapon, at }).collect(), false)
     }
 
     /// The trade ships a warship posted at `at` could take, less the warships it would meet.

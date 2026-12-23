@@ -22,7 +22,6 @@ In the first five seconds you can attack free land and tribes, but not nations, 
 | Drag, scroll | Pan, zoom at the mouse; also `WASD` or arrows, `Q` and `E` |
 | Slider, `Shift`+scroll, `T` and `Y` | How much of your army each attack sends |
 | `1` to `0` | City, factory, port, defence post, silo, SAM, warship, atom bomb, hydrogen bomb, MIRV |
-| `U` | Flip a nuke's arc |
 | Click a warship, then the sea | Move it; `X` picks all of them |
 | `B`, `G` | Send a boat, attack |
 | `K`, `L`, `N` | Offer an alliance, break it, mark a target |

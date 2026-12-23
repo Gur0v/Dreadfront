@@ -107,4 +107,11 @@ fn boats_glide() {
     game.paused = true;
     game.advance(1.0 / 60.0);
     assert_eq!(spot(&game), last, "it stays put when paused");
+
+    let trail = &game.trails[&u32::MAX];
+    assert!(trail.len() > 30 && trail.last() == Some(&game.world.boats[0].at()), "{trail:?}");
+    game.paused = false;
+    game.world.boats.clear();
+    game.run(0.2);
+    assert!(game.trails.is_empty(), "a trail goes with its boat");
 }

@@ -139,6 +139,16 @@ impl Map<'_> {
     }
 
     fn boats(&mut self) {
+        let width = self.zoom.clamp(1.0, 2.5 * self.s);
+        for boat in &self.world.boats {
+            // The boat is drawn a little behind its tile.
+            let Some([past @ .., _, _]) = self.game.trails.get(&boat.id).map(Vec::as_slice) else { continue };
+            if !past.is_empty() {
+                let mut trail = self.line(past.iter().copied());
+                trail.line_to(self.game.pixel_of(self.game.glide(boat.id, boat.at())));
+                self.p.stroke(width, look::color(self.world, boat.player).with_alpha(0.7), &trail);
+            }
+        }
         for ship in &self.world.trade {
             let at = self.game.pixel_of(self.game.glide(ship.id, ship.at()));
             self.ship(at, 5.0, Icon::Boat, look::color(self.world, ship.player));
@@ -150,7 +160,8 @@ impl Map<'_> {
                 let mut way = self.line(boat.path.iter().rev().copied());
                 way.move_to(at);
                 way.line_to(self.at(boat.at()));
-                self.p.stroke(self.zoom.clamp(1.0, 2.5 * self.s), color.with_alpha(0.6), &way);
+                // Fainter than the trail, to tell what's done from what's left.
+                self.p.stroke(width, color.with_alpha(0.35), &way);
                 let (to, turn) = (self.at(boat.path[0]), self.game.now * 20.0);
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, turn, HOSTILE, &Circle::new(to, 15.0 * self.s));
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, -turn, HOSTILE, &Circle::new(to, 9.0 * self.s));
@@ -200,8 +211,14 @@ impl Map<'_> {
         for shell in &self.world.shells {
             let flown = (self.world.tick - shell.fired) as f64 + self.game.partial();
             let t = (flown / (shell.lands - shell.fired) as f64).min(1.0);
-            let at = self.at(shell.from).lerp(self.at(shell.to), t);
-            self.p.disc(BLACK, at, (0.7 * self.zoom).max(1.5 * self.s));
+            let (from, to) = (self.at(shell.from), self.game.pixel_of(self.game.glide(shell.ship, shell.to)));
+            let (way, size) = (to - from, (0.5 * self.zoom).max(self.s));
+            // A streak behind it, from the gun until it lands.
+            let tail = (t - 8.0 * size / way.hypot().max(1.0)).max(0.0);
+            let streak = vello::kurbo::Line::new(from + way * tail, from + way * t);
+            self.p.stroke(size, WHITE.with_alpha(0.45), &streak);
+            self.p.disc(BLACK, from + way * t, 1.6 * size);
+            self.p.disc(WHITE, from + way * t, size);
         }
     }
 
@@ -214,14 +231,31 @@ impl Map<'_> {
         self.p.fill(color, &Rect { x1: inner.x0 + inner.width() * full.clamp(0.0, 1.0), ..inner });
     }
 
-    fn buildings(&mut self) {
-        // The size of a badge's box: it grows with the map, except in the middle.
-        let box_ = match self.zoom {
+    /// The size of a badge's box: it grows with the map, except in the middle.
+    fn box_(&self) -> f64 {
+        match self.zoom {
             z if z < 1.2 => 0.0,
             z if z < 3.0 => 20.0 * z,
             z if z < 7.0 => 60.0,
             z => 60.0 * z / 7.0,
-        };
+        }
+    }
+
+    /// Draws a building's badge in the colors of its middle, rim and icon. Returns its radius
+    /// and outline.
+    fn emblem(&mut self, kind: Kind, at: Point, box_: f64, colors: [Color; 3]) -> (f64, BezPath) {
+        let (sides, scale) = shape(kind);
+        let r = box_ * 0.3 * self.s * scale;
+        let badge = badge(at, r, sides);
+        self.p.fill(colors[0], &badge);
+        self.p.stroke(r * 0.12, colors[1], &badge);
+        let (low, glyph) = if sides == 3 { (r * 0.04, 0.46) } else { (0.0, 0.56) };
+        self.p.icon(kind_icon(kind), (at.x, at.y + low), r * glyph / scale.sqrt(), colors[2]);
+        (r, badge)
+    }
+
+    fn buildings(&mut self) {
+        let box_ = self.box_();
         let pointed = match self.game.under_mouse() {
             Some(crate::game::Action::Pick(Tool::Build(kind))) => Some(kind),
             _ => None,
@@ -259,19 +293,9 @@ impl Map<'_> {
                 self.p.disc(color, at, (r - 1.0) * self.s);
                 continue;
             }
-            let (sides, scale) = shape(b.kind);
-            let r = box_ * 0.3 * self.s * scale;
-            let badge = badge(at, r, sides);
-            self.p.fill(color, &badge);
             let rim = if pointed == Some(b.kind) { WHITE } else { rgb(0x111111).with_alpha(fade) };
-            self.p.stroke(r * 0.12, rim, &badge);
-            let (low, glyph) = if sides == 3 { (r * 0.04, 0.46) } else { (0.0, 0.56) };
-            self.p.icon(
-                kind_icon(b.kind),
-                (at.x, at.y + low),
-                r * glyph / scale.sqrt(),
-                if ready { WHITE } else { PANEL }.with_alpha(fade),
-            );
+            let ink = if ready { WHITE } else { PANEL }.with_alpha(fade);
+            let (r, badge) = self.emblem(b.kind, at, box_, [color, rim, ink]);
             if b.level > 1 {
                 let level = b.level.to_string();
                 let above = (at.x, at.y - r - 6.0 * self.s);
@@ -335,18 +359,24 @@ impl Map<'_> {
                 trail.line_to(at);
                 self.p.stroke(self.zoom.clamp(1.5, 3.0 * self.s), color.with_alpha(0.8), &trail);
             }
-            let size = match nuke.weapon {
-                Weapon::Atom => 3.5,
-                Weapon::Hydrogen => 4.5,
-                Weapon::Mirv => 6.5,
-                Weapon::Warhead => 1.5,
+            // How big it is in tiles, and at least in pixels.
+            let (icon, tiles, least) = match nuke.weapon {
+                Weapon::Atom => (Icon::Atom, 2.2, 7.0),
+                Weapon::Hydrogen => (Icon::Hydrogen, 3.0, 8.5),
+                Weapon::Mirv => (Icon::Mirv, 3.6, 9.5),
+                Weapon::Warhead => (Icon::Atom, 1.0, 3.0),
             };
-            let size = (size * self.zoom).max(3.0 * self.s);
-            if nuke.weapon == Weapon::Hydrogen {
-                self.p.disc(WARNING.with_alpha(0.35), at, size * 1.5);
+            let size = (tiles * self.zoom).max(least * self.s);
+            if size < 5.0 * self.s {
+                self.p.disc(BLACK, at, size * 0.75);
+                self.p.disc(color, at, size * 0.55);
+            } else if self.visible(at, size) {
+                // The icons point down. This one points where it flies.
+                let (now, next) = (point(step + 1) - point(step), point(step + 2) - point(step + 1));
+                let turn = now.lerp(next, partial).atan2() - std::f64::consts::FRAC_PI_2;
+                let rim = (size * 0.12).max(self.s);
+                self.p.turned(icon, at, size, turn, color, Some((rim, BLACK.with_alpha(0.85))));
             }
-            self.p.disc(BLACK, at, size * 0.75);
-            self.p.disc(GOLD, at, size * 0.55);
             if nuke.weapon == Weapon::Warhead || nuke.weapon == Weapon::Mirv {
                 continue;
             }
@@ -546,7 +576,7 @@ impl Map<'_> {
                 let double = |v: Vec2| (v.x as f64, v.y as f64);
                 let mut path = BezPath::new();
                 path.move_to(self.game.pixel_of(from));
-                for p in arc(double(from), double(to), 2.0, self.game.flip) {
+                for p in arc(double(from), double(to), 2.0) {
                     path.line_to(self.game.pixel_of(Vec2::new(p.0, p.1)));
                 }
                 self.p.stroke(4.5 * s, BLACK.with_alpha(0.45), &path);
@@ -558,22 +588,24 @@ impl Map<'_> {
             self.p.fill(paint.with_alpha(0.08), &ring);
             self.p.stroke(2.0 * s, paint.with_alpha(0.8), &ring);
         }
-        let icon = crate::ui::hud::tool_icon(tool);
+        let mut low = 18.0 * s;
         if let Tool::Build(kind) = tool {
-            let (sides, scale) = shape(kind);
-            let badge = badge(at, 18.0 * s * scale, sides);
             let fill = if ok && !upgrade { look::dark(self.world, ME) } else { color };
-            self.p.fill(fill.with_alpha(0.6), &badge);
-            self.p.stroke(2.0 * s, BLACK.with_alpha(0.6), &badge);
+            let colors = [fill.with_alpha(0.7), BLACK.with_alpha(0.6), WHITE];
+            // As large as it will be, though never just a dot.
+            let (r, _) = self.emblem(kind, at, self.box_().max(24.0), colors);
+            low = low.max(r);
+        } else {
+            let icon = crate::ui::hud::tool_icon(tool);
+            self.p.rimmed(icon, at, 9.0 * s, WHITE, Some((1.5 * s, BLACK.with_alpha(0.85))));
         }
-        self.p.rimmed(icon, at, 9.0 * s, WHITE, Some((1.5 * s, BLACK.with_alpha(0.85))));
         let price = tool.price(self.world);
         let ink = match ok {
             true => GOLD,
             false if self.game.me().gold < price => HOSTILE,
             false => MUTED,
         };
-        let below = Point::new(at.x, at.y + 34.0 * s);
+        let below = Point::new(at.x, at.y + low + 16.0 * s);
         self.p.tag(&short(price), 14.0 * s, below, ink, s);
         if let Err(why) = placed {
             self.p.tag(why, 13.0 * s, (below.x, below.y + 24.0 * s), INK, s);

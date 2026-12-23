@@ -90,9 +90,9 @@ impl Tool {
                 world.can_build(ME, kind, at).map(|site| (Order::Build { player: ME, kind, at: site }, site))
             }
             Self::Warship => world.can_buy_warship(ME, at).map(|_| (Order::Warship { player: ME, at }, at)),
-            Self::Nuke(weapon) => world
-                .can_nuke(ME, weapon, at)
-                .map(|_| (Order::Nuke { player: ME, weapon, at, flip: game.flip }, at)),
+            Self::Nuke(weapon) => {
+                world.can_nuke(ME, weapon, at).map(|_| (Order::Nuke { player: ME, weapon, at }, at))
+            }
         }
     }
 }

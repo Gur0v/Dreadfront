@@ -70,12 +70,12 @@ pub fn sam_range(level: u32) -> u32 {
     150 - 480 / (level + 5)
 }
 
-/// A curve that bows up the map, or down if flipped, in steps of `speed` tiles.
-pub fn arc(from: (f64, f64), to: (f64, f64), speed: f64, flip: bool) -> Vec<(f32, f32)> {
+/// A curve that bows up the map, like something thrown, in steps of `speed` tiles.
+pub fn arc(from: (f64, f64), to: (f64, f64), speed: f64) -> Vec<(f32, f32)> {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let distance = (dx * dx + dy * dy).sqrt();
-    let bow = (distance / 3.0).max(50.0) * if flip { 1.0 } else { -1.0 };
-    let (a, b) = ((from.0 + dx / 4.0, from.1 + dy / 4.0 + bow), (to.0 - dx / 4.0, to.1 - dy / 4.0 + bow));
+    let bow = (distance / 3.0).max(50.0);
+    let (a, b) = ((from.0 + dx / 4.0, from.1 + dy / 4.0 - bow), (to.0 - dx / 4.0, to.1 - dy / 4.0 - bow));
     let at = |t: f64| {
         let u = 1.0 - t;
         let mix = |p: f64, q: f64, r: f64, s: f64| {
@@ -113,8 +113,8 @@ impl World {
     }
 
     /// The way an atom or hydrogen bomb takes.
-    pub(crate) fn flight(&self, from: u32, to: u32, flip: bool) -> Vec<(f32, f32)> {
-        arc(self.middle_of(from), self.middle_of(to), 10.0, flip)
+    pub(crate) fn flight(&self, from: u32, to: u32) -> Vec<(f32, f32)> {
+        arc(self.middle_of(from), self.middle_of(to), 10.0)
     }
 
     /// How many of a SAM's tubes will be loaded in time to hit a nuke launched at a tick.
@@ -166,7 +166,7 @@ impl World {
             .ok_or("Silos are reloading")
     }
 
-    pub(crate) fn launch(&mut self, player: u32, weapon: Weapon, to: u32, flip: bool) {
+    pub(crate) fn launch(&mut self, player: u32, weapon: Weapon, to: u32) {
         let Ok(from) = self.can_nuke(player, weapon, to) else { return };
         self.players[player as usize].gold -= self.weapon_price(weapon);
         let ready = self.tick + SILO_RELOAD;
@@ -184,9 +184,9 @@ impl World {
             // To the point where it splits, over the target, in about 1.4 seconds.
             let distance = (self.distance(from, to) as f64).sqrt();
             let above = (end.0, (end.1 - 60.0).max(0.0));
-            arc(start, above, (distance / 14.0).clamp(10.0, 60.0), flip)
+            arc(start, above, (distance / 14.0).clamp(10.0, 60.0))
         } else {
-            self.flight(from, to, flip)
+            self.flight(from, to)
         };
         self.nukes.push(Nuke { player, weapon, from, to, launched: self.tick, path, doomed: None });
         self.events.push(Event::Launched { by: player, weapon, at: to });
@@ -233,7 +233,7 @@ impl World {
         let (x, y) = self.middle_of(to);
         for (i, &spot) in spots.iter().enumerate() {
             let speed = 22.0 + map::hash(i as u32, to, 5) as f64 % 5.0;
-            let mut path = arc((x, (y - 60.0).max(0.0)), self.middle_of(spot), speed, false);
+            let mut path = arc((x, (y - 60.0).max(0.0)), self.middle_of(spot), speed);
             // Staggered by up to 1.4 seconds.
             let wait = map::hash(i as u32, to, 6) as usize % 15;
             path.splice(0..0, std::iter::repeat_n(path[0], wait));

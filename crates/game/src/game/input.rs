@@ -309,7 +309,6 @@ impl Game {
         match key {
             KeyCode::KeyT => return self.change_share(-10),
             KeyCode::KeyY => return self.change_share(10),
-            KeyCode::KeyU => return self.flip ^= true,
             KeyCode::KeyP => return self.paused ^= true,
             KeyCode::Comma => return self.speed = self.speed.saturating_sub(1),
             KeyCode::Period => return self.speed = (self.speed + 1).min(SPEEDS.len() - 1),

@@ -64,7 +64,7 @@ fn draws_the_game() {
     let foe = (0..game.world.tiles.len() as u32)
         .find(|&t| game.world.owner(t) > ME && game.world.owner(t) < 72)
         .expect("a nation still stands");
-    game.orders.push(Order::Nuke { player: ME, weapon: Weapon::Hydrogen, at: foe, flip: false });
+    game.orders.push(Order::Nuke { player: ME, weapon: Weapon::Hydrogen, at: foe });
     game.run(1.0);
     let (x, y) = game.me().center().expect("alive");
     game.look_at(y * 2048 + x, 3.2);

@@ -51,8 +51,6 @@ pub struct Game {
     pub hits: Hits,
     pub menu: Option<Menu>,
     pub tool: Option<Tool>,
-    /// The nuke's curve bows down.
-    pub flip: bool,
     pub fleet: Vec<u32>,
     /// Whose panel stays open.
     pub pinned: Option<u32>,
@@ -83,6 +81,8 @@ pub struct Game {
     pub fronts: HashMap<(u32, u32), Vec2>,
     /// Where each ship was in the last three ticks, the latest last.
     wakes: HashMap<u32, [Vec2; 3]>,
+    /// The tiles each boat with troops has been on.
+    pub trails: HashMap<u32, Vec<u32>>,
     /// The troop bar, gliding after the real number.
     pub shown_troops: f64,
     /// Someone new has to be uploaded to the GPU.
@@ -115,7 +115,6 @@ impl Game {
             hits: Vec::new(),
             menu: None,
             tool: None,
-            flip: false,
             fleet: Vec::new(),
             pinned: None,
             share: 20,
@@ -135,6 +134,7 @@ impl Game {
             next_labels: 0.0,
             fronts: HashMap::new(),
             wakes: HashMap::new(),
+            trails: HashMap::new(),
             shown_troops: 0.0,
             fresh: true,
         };
@@ -174,7 +174,8 @@ impl Game {
     pub fn advance(&mut self, dt: f64) {
         self.now += dt;
         self.move_camera(dt as f32);
-        if !self.paused {
+        // The match also waits while its result is up.
+        if !self.paused && self.ended.is_none() {
             // After a long stall, slow down instead of racing to catch up.
             self.behind = (self.behind + dt * SPEEDS[self.speed]).min(3.0 * TICK);
             while self.behind >= TICK {

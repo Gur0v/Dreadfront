@@ -71,8 +71,8 @@ pub fn draw(p: &mut Painter, game: &Game) {
         top = hud.attacks(control);
         tip = hovered.map(|(tool, key, x)| (tool, key, x, top));
     }
-    hud.leaderboard();
     if !spawning {
+        hud.leaderboard();
         hud.corner();
     }
     if let Some(since) = game.ended {

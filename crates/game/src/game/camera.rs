@@ -92,6 +92,13 @@ impl Game {
             (id, [a, b, now])
         };
         self.wakes = ships.map(wake).collect();
+        let mut trails = std::mem::take(&mut self.trails);
+        let trail = |b: &sim::Boat| {
+            let mut trail = trails.remove(&b.id).unwrap_or_default();
+            trail.push(b.at());
+            (b.id, trail)
+        };
+        self.trails = self.world.boats.iter().map(trail).collect();
     }
 
     pub(super) fn move_camera(&mut self, dt: f32) {

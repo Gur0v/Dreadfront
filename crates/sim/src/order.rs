@@ -49,7 +49,6 @@ pub enum Order {
         player: u32,
         weapon: Weapon,
         at: u32,
-        flip: bool,
     },
     /// Buy a warship to patrol around `at`.
     Warship {
