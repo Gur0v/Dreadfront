@@ -365,6 +365,42 @@ fn draws_the_game() {
     shot(&mut game, "menu");
 }
 
+/// Draws the panels that only show up at certain moments.
+#[test]
+fn draws_the_panels() {
+    let (device, queue) = gpu();
+    let mut screen = crate::Canvas::new(device.clone(), queue.clone(), wgpu::TextureFormat::Rgba8Unorm);
+    let mut shot = |game: &mut Game, name: &str| {
+        let target = canvas(&device, (1600, 900));
+        for _ in 0..2 {
+            screen.draw(game, 1.0, &target.create_view(&Default::default()));
+        }
+        pixels(&device, &queue, &target, name);
+    };
+    let mut game = Game::playing();
+    game.paint();
+    game.click_at(game.spot(game.home() + 8));
+    game.run(6.0);
+    let foes: Vec<u32> = (2..54).filter(|&p| game.world.touches(ME, p)).collect();
+    for target in foes {
+        game.orders.push(Order::Attack { player: ME, target, troops: 9000 });
+    }
+    game.run(0.5);
+    let nation = (2..14).find(|&p| game.world.players[p as usize].alive()).expect("a nation");
+    game.world.requests.push(sim::Request { from: nation, to: ME, expires: game.world.tick + 150 });
+    game.zoom = 5.0;
+    game.paint();
+    let action = Action::Pick(Tool::Build(Kind::Factory));
+    let button = game.hits.iter().find(|h| h.1 == action).expect("a factory button").0.center();
+    game.move_to(Vec2::new(button.x as f32, button.y as f32));
+    shot(&mut game, "panels");
+    assert!(game.under_mouse() == Some(action), "the tooltip leaves its button free");
+    game.world.winner = Some(ME);
+    game.world.players[ME as usize].tiles = game.world.land * 81 / 100;
+    game.move_to(Vec2::new(800.0, 60.0));
+    shot(&mut game, "end");
+}
+
 impl Game {
     /// Settles the names after a jump in time.
     fn next_look(&mut self) {

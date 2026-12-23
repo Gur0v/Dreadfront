@@ -71,7 +71,7 @@ fn terrain(t: u32, shore: bool) -> Vec3 {
 fn color(world: Vec2, view: &View, tiles: &[u32], paints: &[Paint]) -> Vec3 {
     let (w, h) = (view.map.x, view.map.y);
     if world.x < 0.0 || world.y < 0.0 || world.x >= w as f32 || world.y >= h as f32 {
-        return vec3(0.235, 0.235, 0.235);
+        return vec3(0.059, 0.059, 0.063);
     }
     let (x, y) = (world.x as u32, world.y as u32);
     let at = y * w + x;

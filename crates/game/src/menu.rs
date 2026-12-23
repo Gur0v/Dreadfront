@@ -9,7 +9,7 @@ use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
 use crate::hud::tool_icon;
-use crate::paint::{DIM, GOLD, Icon, LEFT, NAVY, Painter, RED, WHITE, rgb, short};
+use crate::paint::{ALLIED, GOLD, HOSTILE, INK, Icon, LEFT, PANEL, Painter, RAISED, WARNING, rgb, short};
 
 const CORE: f64 = 30.0;
 const INNER: f64 = 40.0;
@@ -59,24 +59,24 @@ impl Menu {
         Self { page, ..self }
     }
 
-    fn entry(icon: Icon, color: u32, name: &str, does: Option<Do>) -> Entry {
-        Entry { icon, color: rgb(color), name: name.into(), price: None, does }
+    fn entry(icon: Icon, color: Color, name: &str, does: Option<Do>) -> Entry {
+        Entry { icon, color, name: name.into(), price: None, does }
     }
 
     /// The middle of the menu.
     fn core(&self, game: &Game) -> Entry {
         if self.page != Page::Main {
-            return Self::entry(Icon::Back, 0x475569, "Back", Some(Do::Open(Page::Main)));
+            return Self::entry(Icon::Back, INK, "Back", Some(Do::Open(Page::Main)));
         }
         let (world, target) = (&game.world, game.world.owner(self.tile));
         if target != ME && world.allied(ME, target) {
             let give = Order::Give { player: ME, to: target, troops: game.sends(), gold: 0 };
-            return Self::entry(Icon::Swords, 0x22d3ee, "Send troops", Some(Do::Order(give)));
+            return Self::entry(Icon::Swords, ALLIED, "Send troops", Some(Do::Order(give)));
         }
         let land = tile::is_land(world.tiles[self.tile as usize]);
         let can = land && world.can_attack(ME, target).is_ok() && world.in_reach(ME, self.tile);
         let order = Order::Attack { player: ME, target, troops: game.sends() };
-        Self::entry(Icon::Swords, 0x0f2744, "Attack", can.then_some(Do::Order(order)))
+        Self::entry(Icon::Swords, INK, "Attack", can.then_some(Do::Order(order)))
     }
 
     /// The ring: from the top, clockwise.
@@ -85,7 +85,7 @@ impl Menu {
         let tools = |tools: &[Tool]| {
             let entry = |&tool: &Tool| Entry {
                 icon: tool_icon(tool),
-                color: rgb(0x1e3a5f),
+                color: INK,
                 name: tool.name().into(),
                 price: Some(tool.price(world)),
                 does: tool.place(world, at, false).ok().map(|(order, _)| Do::Order(order)),
@@ -98,7 +98,7 @@ impl Menu {
             Page::Main => {}
         }
         let who = world.owner(at);
-        let info = Self::entry(Icon::Info, 0x475569, "Info", world.is_player(who).then_some(Do::Info(who)));
+        let info = Self::entry(Icon::Info, INK, "Info", world.is_player(who).then_some(Do::Info(who)));
         if who == ME {
             let near = world.buildings.iter().filter(|b| world.owner(b.at) == ME && b.gone.is_none());
             let near =
@@ -106,30 +106,30 @@ impl Menu {
             let demolish = near.map(|b| Do::Order(Order::Demolish { player: ME, at: b.at }));
             return vec![
                 info,
-                Self::entry(Icon::Trash, 0xef4444, "Demolish", demolish),
-                Self::entry(Icon::Ally, 0x4ade80, "Alliance", None),
-                Self::entry(Icon::Build, 0xe6c74a, "Build", Some(Do::Open(Page::Build))),
+                Self::entry(Icon::Trash, HOSTILE, "Demolish", demolish),
+                Self::entry(Icon::Ally, ALLIED, "Alliance", None),
+                Self::entry(Icon::Build, INK, "Build", Some(Do::Open(Page::Build))),
             ];
         }
         let ask = world.can_ally(ME, who).ok().map(|()| Do::Order(Order::Ally { player: ME, with: who }));
         if world.allied(ME, who) {
             let gold = Order::Give { player: ME, to: who, troops: 0, gold: game.me().gold / 3 };
-            let color = if world.is_traitor(who) { 0xd97706 } else { 0xdc2626 };
+            let color = if world.is_traitor(who) { WARNING } else { HOSTILE };
             let leave = Do::Order(Order::Betray { player: ME, ally: who });
             return vec![
                 info,
                 Self::entry(Icon::Broken, color, "Break alliance", Some(leave)),
-                Self::entry(Icon::Ally, 0x4ade80, "Extend alliance", ask),
-                Self::entry(Icon::Coin, 0xf59e0b, "Send gold", Some(Do::Order(gold))),
+                Self::entry(Icon::Ally, ALLIED, "Extend alliance", ask),
+                Self::entry(Icon::Coin, GOLD, "Send gold", Some(Do::Order(gold))),
             ];
         }
         let sail = Order::Boat { player: ME, to: at, troops: game.sends() };
         let sail = world.can_sail(ME, at).ok().map(|()| Do::Order(sail));
         vec![
             info,
-            Self::entry(Icon::Boat, 0x2a82c9, "Send a boat", sail),
-            Self::entry(Icon::Ally, 0x4ade80, "Ask for an alliance", ask),
-            Self::entry(Icon::Atom, 0xef4444, "Strike", Some(Do::Open(Page::Strike))),
+            Self::entry(Icon::Boat, INK, "Send a boat", sail),
+            Self::entry(Icon::Ally, ALLIED, "Ask for an alliance", ask),
+            Self::entry(Icon::Atom, HOSTILE, "Strike", Some(Do::Open(Page::Strike))),
         ]
     }
 
@@ -159,14 +159,10 @@ impl Menu {
         let ring = self.ring(game);
         let picked = self.pick(game.mouse_point(), ring.len());
         let step = TAU / ring.len() as f64;
-        let bright = |c: Color| {
-            let [r, g, b, a] = c.components;
-            Color::new([(r * 1.5).min(1.0), (g * 1.5).min(1.0), (b * 1.5).min(1.0), a])
-        };
         let paint = |e: &Entry, hover: bool| match e.does {
-            None => rgb(0x6b7280).with_alpha(0.4),
-            Some(_) if hover => bright(e.color).with_alpha(0.82),
-            Some(_) => e.color.with_alpha(0.82),
+            None => PANEL.with_alpha(0.75),
+            Some(_) if hover => rgb(0x48484d),
+            Some(_) => RAISED.with_alpha(0.96),
         };
         for (i, entry) in ring.iter().enumerate() {
             let hover = picked == Some(Some(i));
@@ -176,14 +172,20 @@ impl Menu {
             painter.fill(paint(entry, hover), &slice.to_path(0.1));
             let r = (INNER + OUTER) / 2.0 * s;
             let at = self.at + vello::kurbo::Vec2::new(middle.cos(), middle.sin()) * r;
-            let ink = if entry.does.is_some() { WHITE } else { WHITE.with_alpha(0.35) };
+            let ink = if entry.does.is_some() { entry.color } else { INK.with_alpha(0.25) };
             painter.icon(entry.icon, at, 14.0 * s, ink);
         }
         let core = self.core(game);
         let hover = picked == Some(None);
-        let color = paint(&core, hover).with_alpha(0.95);
-        painter.disc(color, self.at, if hover { 36.0 } else { CORE } * s);
-        painter.icon(core.icon, self.at, 15.0 * s, if core.does.is_some() { WHITE } else { DIM });
+        // Attacking is what the menu is mostly for.
+        let main = core.does.is_some() && self.page == Page::Main;
+        let (color, ink) = match core.does {
+            _ if main => (INK, PANEL),
+            None => (PANEL, INK.with_alpha(0.25)),
+            Some(_) => (paint(&core, hover), core.color),
+        };
+        painter.disc(color, self.at, if hover { 32.0 } else { CORE } * s);
+        painter.icon(core.icon, self.at, 15.0 * s, ink);
 
         let named = match picked {
             Some(Some(i)) => &ring[i],
@@ -194,14 +196,15 @@ impl Menu {
         let price = named.price.map(|p| format!("{} gold", short(p)));
         let name_width = painter.width(&named.name, 14.0 * s);
         let wide = name_width.max(price.as_ref().map_or(0.0, |p| painter.width(p, 12.0 * s)));
-        let tall = if price.is_some() { 44.0 } else { 28.0 } * s;
-        let corner = Point::new(at.x + 10.0 * s, at.y + 10.0 * s);
-        let tip = vello::kurbo::Rect::from_origin_size(corner, (wide + 20.0 * s, tall));
-        painter.fill(NAVY.with_alpha(0.88), &tip.to_rounded_rect(4.0 * s));
-        painter.text(&named.name, 14.0 * s, (corner.x + 10.0 * s, corner.y + 14.0 * s), LEFT, WHITE);
+        let tall = if price.is_some() { 48.0 } else { 32.0 } * s;
+        let corner = Point::new(at.x + 12.0 * s, at.y + 12.0 * s);
+        let tip = vello::kurbo::Rect::from_origin_size(corner, (wide + 24.0 * s, tall));
+        painter.panel(tip, 8.0, s);
+        let left = corner.x + 12.0 * s;
+        painter.strong(&named.name, 14.0 * s, (left, corner.y + 16.0 * s), LEFT, INK);
         if let Some(price) = price {
-            let ink = if game.me().gold < named.price.unwrap_or(0) { RED } else { GOLD };
-            painter.text(&price, 12.0 * s, (corner.x + 10.0 * s, corner.y + 32.0 * s), LEFT, ink);
+            let ink = if game.me().gold < named.price.unwrap_or(0) { HOSTILE } else { GOLD };
+            painter.text(&price, 12.0 * s, (left, corner.y + 34.0 * s), LEFT, ink);
         }
     }
 }

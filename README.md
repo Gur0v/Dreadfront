@@ -40,4 +40,5 @@ Tests: `cargo test --workspace`. Commits follow [Conventional Commits](https://w
 
 ## License
 
-Code: [PolyForm Noncommercial 1.0.0](LICENSE.md). Everything in `assets/`: [CC BY-NC-SA 4.0](assets/LICENSE.txt).
+Code: [PolyForm Noncommercial 1.0.0](LICENSE.md). Everything in `assets/`: [CC BY-NC-SA 4.0](assets/LICENSE.txt),
+except the IBM Plex fonts in `assets/fonts/`: [SIL Open Font License 1.1](assets/fonts/OFL.txt).

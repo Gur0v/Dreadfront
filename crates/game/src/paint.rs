@@ -1,9 +1,11 @@
 //! Drawing shapes, text and icons, and remembering what can be clicked.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride};
 use parley::{
-    FontContext, FontWeight, GenericFamily, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
+    FontContext, FontFamily, FontWeight, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
 };
 use vello::kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Stroke};
 use vello::peniko::{Color, Fill};
@@ -17,14 +19,20 @@ pub const fn rgb(hex: u32) -> Color {
 
 pub const WHITE: Color = rgb(0xffffff);
 pub const BLACK: Color = rgb(0x000000);
-pub const NAVY: Color = rgb(0x0a1628);
-pub const ACCENT: Color = rgb(0x0084d1);
-pub const LIGHT: Color = rgb(0x3fa9f5);
-pub const GOLD: Color = rgb(0xffd700);
-pub const RED: Color = rgb(0xf87171);
-pub const GREEN: Color = rgb(0x4ade80);
-pub const ORANGE: Color = rgb(0xffa500);
-pub const DIM: Color = Color::from_rgba8(0xff, 0xff, 0xff, 0xa6);
+
+// Panels are graphite, so that color always means something: ours, hostile, allied or gold.
+pub const PANEL: Color = rgb(0x19191b);
+pub const RAISED: Color = rgb(0x2b2b2e);
+pub const INK: Color = rgb(0xededed);
+pub const SOFT: Color = rgb(0xa1a1a6);
+pub const MUTED: Color = rgb(0x8c8c92);
+pub const OURS: Color = rgb(0x6db3f2);
+/// The same as an area under light text.
+pub const OURS_AREA: Color = rgb(0x2a69a8);
+pub const HOSTILE: Color = rgb(0xf0625f);
+pub const ALLIED: Color = rgb(0x4cc38a);
+pub const GOLD: Color = rgb(0xf0c541);
+pub const WARNING: Color = rgb(0xf0a04b);
 
 /// Where the text goes, as shares of its width left of the point.
 pub const LEFT: f64 = 0.0;
@@ -159,31 +167,57 @@ impl Icon {
     }
 }
 
-#[derive(Default)]
 struct Text {
     fonts: FontContext,
     context: LayoutContext<()>,
-    /// Laid out once at [`Text::SIZE`], drawn at any size.
-    cache: HashMap<String, Layout<()>>,
+    /// Laid out once at [`Text::SIZE`], drawn at any size: regular, then medium weight.
+    cache: [HashMap<String, Layout<()>>; 2],
+}
+
+impl Default for Text {
+    fn default() -> Self {
+        // Only our own fonts, so that the game looks the same on every computer.
+        let options = CollectionOptions { system_fonts: false, ..Default::default() };
+        let mut collection = Collection::new(options);
+        for (family, file) in [
+            ("Sans", &include_bytes!("../../../assets/fonts/IBMPlexSans-Regular.ttf")[..]),
+            ("Sans", &include_bytes!("../../../assets/fonts/IBMPlexSans-Medium.ttf")[..]),
+            ("Mono", &include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf")[..]),
+            ("Mono", &include_bytes!("../../../assets/fonts/IBMPlexMono-Medium.ttf")[..]),
+        ] {
+            let name = FontInfoOverride { family_name: Some(family), ..Default::default() };
+            collection.register_fonts(Blob::new(Arc::new(file)), Some(name));
+        }
+        let fonts = FontContext { collection, source_cache: Default::default() };
+        Self { fonts, context: LayoutContext::new(), cache: Default::default() }
+    }
+}
+
+/// Figures are set in the mono font: "+504/s", "5.30K / 18.1K", "1.38%".
+fn is_figure(text: &str) -> bool {
+    text.contains(|c: char| c.is_ascii_digit())
+        && text.chars().all(|c| "0123456789.+-/:% KMBsx()".contains(c))
 }
 
 impl Text {
     const SIZE: f64 = 32.0;
 
-    fn layout(&mut self, text: &str) -> &Layout<()> {
-        if self.cache.len() > 4000 {
-            self.cache.clear();
+    fn layout(&mut self, text: &str, medium: bool) -> &Layout<()> {
+        let cache = &mut self.cache[medium as usize];
+        if cache.len() > 4000 {
+            cache.clear();
         }
-        if !self.cache.contains_key(text) {
+        if !cache.contains_key(text) {
             let mut builder = self.context.ranged_builder(&mut self.fonts, text, 1.0, false);
             builder.push_default(StyleProperty::FontSize(Self::SIZE as f32));
-            builder.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
-            builder.push_default(GenericFamily::SansSerif);
+            let weight = if medium { FontWeight::MEDIUM } else { FontWeight::NORMAL };
+            builder.push_default(StyleProperty::FontWeight(weight));
+            builder.push_default(FontFamily::named(if is_figure(text) { "Mono" } else { "Sans" }));
             let mut layout = builder.build(text);
             layout.break_all_lines(None);
-            self.cache.insert(text.to_owned(), layout);
+            cache.insert(text.to_owned(), layout);
         }
-        &self.cache[text]
+        &cache[text]
     }
 }
 
@@ -213,12 +247,18 @@ impl Painter {
     }
 
     /// A panel that swallows clicks.
-    pub fn panel(&mut self, rect: Rect, s: f64) {
+    pub fn panel(&mut self, rect: Rect, radius: f64, s: f64) {
         self.hits.push((rect, Action::Nothing));
-        let shape = RoundedRect::from_rect(rect, 8.0 * s);
-        self.scene.draw_blurred_rounded_rect(Affine::IDENTITY, rect, BLACK.with_alpha(0.4), 8.0 * s, 6.0 * s);
-        self.fill(NAVY.with_alpha(0.96), &shape);
-        self.stroke(s, WHITE.with_alpha(0.1), &RoundedRect::from_rect(rect.inset(-0.5 * s), 8.0 * s));
+        self.scene.draw_blurred_rounded_rect(
+            Affine::translate((0.0, 2.0 * s)),
+            rect,
+            BLACK.with_alpha(0.35),
+            radius * s,
+            6.0 * s,
+        );
+        self.fill(PANEL, &RoundedRect::from_rect(rect, radius * s));
+        let line = RoundedRect::from_rect(rect.inset(-0.5 * s), (radius - 0.5) * s);
+        self.stroke(s, INK.with_alpha(0.1), &line);
     }
 
     pub fn icon(&mut self, icon: Icon, at: impl Into<Point>, size: f64, color: Color) {
@@ -246,15 +286,20 @@ impl Painter {
     }
 
     pub fn width(&mut self, text: &str, size: f64) -> f64 {
-        self.text.layout(text).width() as f64 * size / Text::SIZE
+        self.text.layout(text, true).width() as f64 * size / Text::SIZE
     }
 
     /// Draws one line, centered on `at.y`.
     pub fn text(&mut self, text: &str, size: f64, at: impl Into<Point>, align: f64, color: Color) {
+        self.letters(text, false, size, at.into(), align, color, None);
+    }
+
+    /// The same in medium weight.
+    pub fn strong(&mut self, text: &str, size: f64, at: impl Into<Point>, align: f64, color: Color) {
         self.outlined(text, size, at, align, color, None);
     }
 
-    /// The same with a line around the letters: its width in pixels and color.
+    /// The same in medium weight, with a line around the letters: its width in pixels and color.
     pub fn outlined(
         &mut self,
         text: &str,
@@ -264,8 +309,21 @@ impl Painter {
         color: Color,
         outline: Option<(f64, Color)>,
     ) {
-        let at = at.into();
-        let layout = self.text.layout(text);
+        self.letters(text, true, size, at.into(), align, color, outline);
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "only the ones above call it")]
+    fn letters(
+        &mut self,
+        text: &str,
+        medium: bool,
+        size: f64,
+        at: Point,
+        align: f64,
+        color: Color,
+        outline: Option<(f64, Color)>,
+    ) {
+        let layout = self.text.layout(text, medium);
         let zoom = size / Text::SIZE;
         let corner =
             (at.x - layout.width() as f64 * zoom * align, at.y - layout.height() as f64 * zoom / 2.0);
@@ -293,6 +351,21 @@ impl Painter {
                 }
                 draw(color, None);
             }
+        }
+    }
+
+    /// A front line as on staff maps, with teeth pointing down.
+    pub fn front(&mut self, color: Color, x: std::ops::Range<f64>, y: f64, s: f64) {
+        self.fill(color, &Rect::new(x.start, y - s, x.end, y + s));
+        let mut at = x.start + 8.0 * s;
+        while at + 10.0 * s <= x.end {
+            let mut tooth = BezPath::new();
+            tooth.move_to((at, y));
+            tooth.line_to((at + 10.0 * s, y));
+            tooth.line_to((at + 5.0 * s, y + 7.0 * s));
+            tooth.close_path();
+            self.fill(color, &tooth);
+            at += 24.0 * s;
         }
     }
 
@@ -350,5 +423,15 @@ mod tests {
         let shown = [0, 999, 1_239, 12_399, 123_999, 1_239_999, 99_999_999, 1_500_000_000].map(short);
         assert_eq!(shown, ["0", "999", "1.23K", "12.3K", "123K", "1.23M", "99.9M", "1.50B"]);
         assert_eq!(troops(25_000), "2.50K");
+    }
+
+    #[test]
+    fn our_fonts_are_used() {
+        let mut painter = Painter::default();
+        // In the mono font, every figure is as wide as any other.
+        assert_eq!(painter.width("111", 14.0), painter.width("888", 14.0));
+        assert_eq!(painter.width("1.1K", 14.0), painter.width("8888", 14.0));
+        assert!(painter.width("Will", 14.0) < painter.width("Maps", 14.0));
+        assert!(is_figure("5.30K / 18.1K") && !is_figure("40 Free land") && !is_figure("Kss"));
     }
 }

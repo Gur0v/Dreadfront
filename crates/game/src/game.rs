@@ -13,7 +13,7 @@ use winit::keyboard::KeyCode;
 
 use crate::look::{self, Label};
 use crate::menu::{Do, Menu};
-use crate::paint::{GREEN, Hits, ORANGE, RED, WHITE, rgb, short, troops};
+use crate::paint::{ALLIED, HOSTILE, Hits, INK, WARNING, short, troops};
 
 pub const MAP: UVec2 = UVec2::new(2048, 1024);
 pub const ME: u32 = 1;
@@ -443,15 +443,15 @@ impl Game {
             Event::Attacked { by, target: ME, troops: sent } if self.world.role(by) != Role::Tribe => {
                 let text = format!("{} attacks you with {}", name(by), troops(sent));
                 let big = sent * 5 >= self.me().troops;
-                self.write(RED, text);
+                self.write(HOSTILE, text);
                 if big && self.alarm.is_none() {
-                    self.alarm = Some((ORANGE, self.now));
+                    self.alarm = Some((WARNING, self.now));
                 }
             }
             Event::Conquered { winner: ME, loser, gold } => {
                 let label = self.labels.get(loser as usize).copied().unwrap_or_default();
                 let text = format!("You conquered {} and took {} gold", name(loser), short(gold));
-                self.write(GREEN, text);
+                self.write(INK, text);
                 let text = format!("+ {}", short(gold));
                 self.floats.push(Float { at: label.at, text, born: self.now, battle: true });
             }
@@ -461,7 +461,7 @@ impl Game {
             }
             Event::Launched { by, weapon, at } if self.world.owner(at) == ME && by != ME => {
                 let what = if weapon == Weapon::Atom { "an atom bomb" } else { "a huge nuke" };
-                self.write(rgb(0xfacc15), format!("{} launched {what} at you", name(by)));
+                self.write(HOSTILE, format!("{} launched {what} at you", name(by)));
             }
             Event::Blast { weapon, at } => {
                 self.blasts.push(Blast { at: self.middle_of(at), weapon: Some(weapon), born: self.now });
@@ -470,21 +470,19 @@ impl Game {
                 self.blasts.push(Blast { at: self.middle_of(at), weapon: None, born: self.now });
             }
             Event::Allied { a, b } if a == ME || b == ME => {
-                self.write(GREEN, format!("You and {} are now allies", name(if a == ME { b } else { a })));
+                self.write(ALLIED, format!("You and {} are now allies", name(if a == ME { b } else { a })));
             }
-            Event::Refused { by, from: ME } => {
-                self.write(WHITE, format!("{} refused your alliance", name(by)))
-            }
+            Event::Refused { by, from: ME } => self.write(INK, format!("{} refused your alliance", name(by))),
             Event::Betrayed { by, ally: ME } => {
-                self.write(RED, format!("{} betrayed you", name(by)));
-                self.alarm = Some((rgb(0xee0000), self.now));
+                self.write(HOSTILE, format!("{} betrayed you", name(by)));
+                self.alarm = Some((HOSTILE, self.now));
             }
             Event::Betrayed { by: ME, ally } => {
-                self.write(ORANGE, format!("You betrayed {}: you're a traitor for 30 seconds", name(ally)));
+                self.write(WARNING, format!("You betrayed {}: you're a traitor for 30 seconds", name(ally)));
             }
             Event::Expired { a, b } if a == ME || b == ME => {
                 let other = name(if a == ME { b } else { a });
-                self.write(WHITE, format!("Your alliance with {other} ended"));
+                self.write(INK, format!("Your alliance with {other} ended"));
             }
             Event::Gift { from, to: ME, troops: sent, gold } => {
                 let what = if sent > 0 {
@@ -492,10 +490,10 @@ impl Game {
                 } else {
                     format!("{} gold", short(gold))
                 };
-                self.write(GREEN, format!("{} sent you {what}", name(from)));
+                self.write(ALLIED, format!("{} sent you {what}", name(from)));
             }
             Event::Targeted { by, who } if self.world.allied(by, ME) => {
-                self.write(WHITE, format!("{} wants help against {}", name(by), name(who)));
+                self.write(INK, format!("{} wants help against {}", name(by), name(who)));
             }
             _ => {}
         }

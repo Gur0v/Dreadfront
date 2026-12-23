@@ -10,7 +10,9 @@ use vello::peniko::Color;
 use crate::game::{Game, ME, Tool};
 use crate::hud::kind_icon;
 use crate::look;
-use crate::paint::{BLACK, CENTER, GOLD, GREEN, Icon, LIGHT, Painter, RED, WHITE, rgb, short, troops};
+use crate::paint::{
+    ALLIED, BLACK, CENTER, GOLD, HOSTILE, Icon, MUTED, OURS, Painter, WARNING, WHITE, rgb, short, troops,
+};
 
 /// A shape with `sides` corners, one of them at the top; 0 for a circle.
 fn badge(at: Point, radius: f64, sides: u32) -> BezPath {
@@ -140,20 +142,8 @@ impl Map<'_> {
             if boat.player == ME {
                 self.p.stroke(self.zoom.max(1.0), color.with_alpha(0.588), &way);
                 let (to, turn) = (self.at(boat.path[0]), self.game.now * 20.0);
-                self.p.dashes(
-                    2.0 * self.s,
-                    6.0 * self.s,
-                    turn,
-                    rgb(0xef4444),
-                    &Circle::new(to, 15.0 * self.s),
-                );
-                self.p.dashes(
-                    2.0 * self.s,
-                    6.0 * self.s,
-                    -turn,
-                    rgb(0xef4444),
-                    &Circle::new(to, 9.0 * self.s),
-                );
+                self.p.dashes(2.0 * self.s, 6.0 * self.s, turn, HOSTILE, &Circle::new(to, 15.0 * self.s));
+                self.p.dashes(2.0 * self.s, 6.0 * self.s, -turn, HOSTILE, &Circle::new(to, 9.0 * self.s));
             }
             let at = self.at(boat.at());
             self.ship(at, 5.0, Icon::Boat, color);
@@ -169,8 +159,7 @@ impl Map<'_> {
         for ship in &self.world.warships {
             let at = self.at(ship.at);
             let picked = self.game.fleet.contains(&ship.id);
-            let color =
-                if ship.prey.is_some() { rgb(0xef4444) } else { look::color(self.world, ship.player) };
+            let color = if ship.prey.is_some() { HOSTILE } else { look::color(self.world, ship.player) };
             self.ship(at, 11.0, Icon::Warship, color);
             if picked {
                 let ring = Circle::new(at, (7.0 * self.zoom).max(12.0));
@@ -182,7 +171,7 @@ impl Map<'_> {
             }
             for i in 0..ship.stripes {
                 let x = at.x + (i as f64 - 1.0) * 2.5 * self.zoom;
-                self.p.disc(GOLD, (x, at.y + 6.0 * self.zoom), self.zoom);
+                self.p.disc(WHITE, (x, at.y + 6.0 * self.zoom), self.zoom);
             }
         }
         for shell in &self.world.shells {
@@ -262,7 +251,7 @@ impl Map<'_> {
                 self.meter((at.x, at.y + r + 5.0), (2.0 * r / self.zoom).max(8.0), progress);
             }
             if b.gone.is_some() {
-                self.p.icon(Icon::Cross, at, r * 0.8, rgb(0xef4444));
+                self.p.icon(Icon::Cross, at, r * 0.8, HOSTILE);
             }
         }
     }
@@ -277,9 +266,9 @@ impl Map<'_> {
         for b in self.world.buildings.iter().filter(|b| b.kind == Kind::Sam) {
             let owner = self.world.owner(b.at);
             let color = match owner {
-                ME => GREEN,
-                _ if self.world.allied(owner, ME) => rgb(0xfacc15),
-                _ => rgb(0xef4444),
+                ME => OURS,
+                _ if self.world.allied(owner, ME) => ALLIED,
+                _ => HOSTILE,
             };
             let ring = Circle::new(self.at(b.at), sam_range(b.level) as f64 * self.zoom);
             self.p.dashes(2.0 * self.s, 10.0 * self.s, self.game.now * 12.0, color, &ring);
@@ -312,7 +301,7 @@ impl Map<'_> {
             };
             let size = (size * self.zoom).max(3.0 * self.s);
             if nuke.weapon == Weapon::Hydrogen {
-                self.p.disc(GOLD.with_alpha(0.35), at, size * 1.5);
+                self.p.disc(WARNING.with_alpha(0.35), at, size * 1.5);
             }
             self.p.disc(BLACK, at, size * 0.75);
             self.p.disc(rgb(hot), at, size * 0.55);
@@ -320,9 +309,9 @@ impl Map<'_> {
                 continue;
             }
             let danger = match nuke.player {
-                ME => GREEN,
-                p if self.world.allied(p, ME) => rgb(0xfacc15),
-                _ => rgb(0xef4444),
+                ME => OURS,
+                p if self.world.allied(p, ME) => ALLIED,
+                _ => HOSTILE,
             };
             let pulse = 0.6 + 0.4 * (self.game.now * 6.0).sin() as f32;
             let ring = Circle::new(self.at(nuke.to), nuke.weapon.radii().1 as f64 * self.zoom);
@@ -395,20 +384,20 @@ impl Map<'_> {
             let mut icons = Vec::new();
             let blink = |left: u32| left > 300 || (self.game.now * 3.0).fract() < 0.6;
             if leader == Some(id) && self.world.tick > 0 {
-                icons.push((Icon::Crown, GOLD));
+                icons.push((Icon::Crown, WHITE));
             }
             if self.world.is_traitor(id) && blink((player.traitor_until - self.world.tick) * 2) {
-                icons.push((Icon::Broken, rgb(0xef4444)));
+                icons.push((Icon::Broken, HOSTILE));
             }
             if self.world.alliance(id, ME).is_some_and(|a| blink(a.ends - self.world.tick)) {
-                icons.push((Icon::Ally, GREEN));
+                icons.push((Icon::Ally, ALLIED));
             }
             if self.world.targets.iter().any(|(by, t)| t.0 == id && (*by == ME || self.world.allied(*by, ME)))
             {
-                icons.push((Icon::Target, rgb(0xef4444)));
+                icons.push((Icon::Target, HOSTILE));
             }
             if self.world.nukes.iter().any(|n| n.player == id && self.world.owner(n.to) == ME) {
-                icons.push((Icon::Atom, rgb(0xef4444)));
+                icons.push((Icon::Atom, HOSTILE));
             }
             let step = size * 1.1;
             let left = at.x - step * (icons.len() as f64 - 1.0) / 2.0;
@@ -426,7 +415,7 @@ impl Map<'_> {
                 continue;
             }
             let Some(&at) = self.game.fronts.get(&(a.player, a.target)) else { continue };
-            let color = if a.player == ME { LIGHT } else { RED };
+            let color = if a.player == ME { OURS } else { HOSTILE };
             let at = self.game.pixel_of(at);
             self.p.outlined(&troops(a.troops as u64), 17.0 * self.s, at, CENTER, color, Some((2.0, BLACK)));
         }
@@ -463,9 +452,9 @@ impl Map<'_> {
         let upgrade = matches!(placed, Ok((sim::Order::Upgrade { .. }, _)));
         let (at, s) = (self.at(site), self.s);
         let color = match ok {
-            _ if upgrade => GREEN,
+            _ if upgrade => OURS,
             true => WHITE,
-            false => rgb(0xef4444),
+            false => HOSTILE,
         };
         let range = match tool {
             Tool::Build(Kind::Factory) => RAIL_RADIUS,
@@ -477,7 +466,7 @@ impl Map<'_> {
         let mut paint = color;
         if let Tool::Nuke(weapon) = tool {
             if !self.world.blast_betrays(ME, site, weapon.radii(), weapon.betrayal()).is_empty() {
-                paint = GOLD;
+                paint = WARNING;
             }
             if let Ok(silo) = self.world.can_nuke(ME, weapon, site) {
                 let (from, to) = (self.game.middle_of(silo), self.game.middle_of(site));
@@ -508,8 +497,8 @@ impl Map<'_> {
         let price = tool.price(self.world);
         let ink = match ok {
             true => WHITE,
-            false if self.game.me().gold < price => RED,
-            false => rgb(0x9ca3af),
+            false if self.game.me().gold < price => HOSTILE,
+            false => MUTED,
         };
         let below = Point::new(at.x, at.y + 34.0 * s);
         self.p.outlined(&short(price), 18.0 * s, below, CENTER, ink, Some((2.0, BLACK)));
