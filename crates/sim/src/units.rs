@@ -7,7 +7,8 @@ const SPACING: u32 = 15;
 pub const POST_RADIUS: u32 = 30;
 /// How far a factory's railway reaches.
 pub const RAIL_RADIUS: u32 = 110;
-const DEMOLITION_TICKS: u32 = 30 * TICKS_PER_SECOND;
+/// Long enough for an attacker to save the building by capturing it.
+pub const DEMOLITION_TICKS: u32 = 10 * TICKS_PER_SECOND;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {

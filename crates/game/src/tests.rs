@@ -265,6 +265,38 @@ fn alliances_by_card_and_key() {
     assert!(!game.world.allied(ME, nation) && game.world.is_traitor(ME));
 }
 
+/// The buttons on the panel of whoever was picked.
+#[test]
+fn deals_from_the_info_panel() {
+    let mut game = Game::playing();
+    let nation = (2..14).find(|&p| game.world.players[p as usize].alive()).unwrap();
+    game.pinned = Some(nation);
+    let embargo = |on, stop| Action::Order(Order::Embargo { player: ME, on, stop });
+    game.press(embargo(nation, true));
+    game.run(0.2);
+    assert!(!game.world.trades(ME, nation) && game.pinned == Some(nation), "it stays open");
+    game.press(embargo(nation, false));
+    game.run(0.2);
+    assert!(!game.world.has_embargo(ME, nation));
+    game.press(Action::Order(Order::Target { player: ME, who: nation }));
+    game.run(0.2);
+    game.press(Action::Say("You marked a target just now"));
+    assert!(game.toast.is_some());
+
+    game.pinned = Some(ME);
+    game.press(Action::TradeAll { stop: true });
+    game.run(0.2);
+    let banned =
+        |game: &Game| (2..game.world.players.len() as u32).filter(|&p| game.world.has_embargo(ME, p)).count();
+    let others = (2..game.world.players.len() as u32).filter(|&p| game.world.is_player(p)).count();
+    assert!(banned(&game) >= others && others > 0);
+    game.press(Action::TradeAll { stop: false });
+    game.run(0.2);
+    assert_eq!(banned(&game), 0);
+    game.press(Action::Unpin);
+    assert_eq!(game.pinned, None);
+}
+
 #[test]
 fn losing_ends_the_match_and_a_new_one_can_start() {
     let mut game = Game::playing();
@@ -287,6 +319,31 @@ fn losing_ends_the_match_and_a_new_one_can_start() {
     assert!(game.watching);
     game.press(Action::NewGame);
     assert!(game.world.spawning() && !game.watching);
+}
+
+/// Every frame moves a boat about as far as the one before, also around corners.
+#[test]
+fn boats_glide() {
+    let mut game = Game::playing();
+    let (w, start) = (game.world.width, 100 * game.world.width + 100);
+    // Alternates between straight and diagonal steps.
+    let mut path: Vec<u32> = (0..60).map(|i| start + i + i / 2 * w).collect();
+    path.reverse();
+    game.world.boats.push(sim::Boat { id: u32::MAX, path, player: ME, troops: 5000, home: false });
+    game.run(0.4);
+    let spot = |game: &Game| game.glide(u32::MAX, game.world.boats[0].at());
+    let mut last = spot(&game);
+    for _ in 0..180 {
+        game.advance(1.0 / 60.0);
+        let now = spot(&game);
+        // Ten tiles a second, each 1 to 1.4 long.
+        let step = (now - last).length() * 6.0;
+        assert!((0.95..1.45).contains(&step), "{step} tiles a tick");
+        last = now;
+    }
+    game.paused = true;
+    game.advance(1.0 / 60.0);
+    assert_eq!(spot(&game), last, "it stays put when paused");
 }
 
 /// Draws a start, and a late match with everything in it.
@@ -407,6 +464,11 @@ fn draws_the_panels() {
     game.move_to(Vec2::ZERO);
     game.resize(winit::dpi::PhysicalSize::new(1024, 680), 1.0);
     shot(&mut game, "narrow");
+    game.orders.push(Order::Ally { player: ME, with: nation });
+    game.run(0.2);
+    shot(&mut game, "ally");
+    game.pinned = Some(ME);
+    shot(&mut game, "self");
     game.resize(winit::dpi::PhysicalSize::new(1600, 900), 1.0);
     game.pinned = None;
     game.world.winner = Some(ME);

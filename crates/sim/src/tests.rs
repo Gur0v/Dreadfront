@@ -411,6 +411,31 @@ fn bots_use_everything() {
 }
 
 #[test]
+fn capturing_a_building_stops_its_demolition() {
+    let mut w = humans();
+    fill(&mut w, 1, 10..100, 10..118);
+    w.players[1].gold = 10_000_000;
+    let (kept, lost) = (at(30, 50), at(70, 50));
+    for at in [kept, lost] {
+        w.step(&[Order::Build { player: 1, kind: Kind::City, at }]);
+    }
+    run(&mut w, 30);
+    for (city, captured) in [(kept, true), (lost, false)] {
+        w.step(&[Order::Demolish { player: 1, at: city }]);
+        run(&mut w, DEMOLITION_TICKS - 2);
+        assert!(w.building(city).is_some_and(|b| b.gone.is_some()), "it isn't instant");
+        if captured {
+            w.take(city, 2);
+            assert_eq!(w.owner(city), 2);
+        }
+        run(&mut w, 2);
+        assert_eq!(w.building(city).is_some(), captured);
+    }
+    run(&mut w, DEMOLITION_TICKS);
+    assert!(w.building(kept).is_some_and(|b| b.gone.is_none()), "it stays for good");
+}
+
+#[test]
 fn bad_orders_change_nothing() {
     let mut w = cold_war();
     let mut same = cold_war();

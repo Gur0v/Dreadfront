@@ -137,9 +137,17 @@ impl World {
         self.events.push(Event::Betrayed { by: player, ally });
     }
 
+    /// Why the player can't send `to` troops or gold, if they can't.
+    pub fn can_give(&self, player: u32, to: u32) -> Result<(), &'static str> {
+        if !self.is_player(player) || !self.is_player(to) || !self.allied(player, to) {
+            return Err("You can only send gifts to allies");
+        }
+        let ready = self.tick >= self.players[player as usize].next_gift;
+        if ready { Ok(()) } else { Err("You sent a gift just now") }
+    }
+
     pub(crate) fn give(&mut self, player: u32, to: u32, troops: u64, gold: u64) {
-        let ready = self.is_player(player) && self.tick >= self.players[player as usize].next_gift;
-        if !ready || !self.is_player(to) || !self.allied(player, to) {
+        if self.can_give(player, to).is_err() {
             return;
         }
         let max = self.max_troops(to);
@@ -170,9 +178,22 @@ impl World {
         }
     }
 
+    /// Whether the player themself keeps ships and trains from going to `on`.
+    pub fn has_embargo(&self, player: u32, on: u32) -> bool {
+        self.embargoes.contains_key(&(player, on))
+    }
+
+    /// Why the player can't ask their allies for help against `who`, if they can't.
+    pub fn can_target(&self, player: u32, who: u32) -> Result<(), &'static str> {
+        if !self.is_player(player) || !self.is_player(who) || player == who || self.allied(player, who) {
+            return Err("Not possible");
+        }
+        let ready = self.tick >= self.players[player as usize].next_target;
+        if ready { Ok(()) } else { Err("You marked a target just now") }
+    }
+
     pub(crate) fn target(&mut self, player: u32, who: u32) {
-        let ready = self.is_player(player) && self.tick >= self.players[player as usize].next_target;
-        if !ready || !self.is_player(who) || player == who || self.allied(player, who) {
+        if self.can_target(player, who).is_err() {
             return;
         }
         self.players[player as usize].next_target = self.tick + 15 * TICKS_PER_SECOND;

@@ -22,7 +22,7 @@ pub use diplomacy::{ALLIANCE_TICKS, Alliance, RENEW_TICKS, Request};
 pub use navy::{Boat, MAX_BOATS, Shell, TradeShip, WARSHIP_HEALTH, Warship};
 pub use nukes::{Interceptor, Nuke, SILO_RELOAD, Weapon, arc, sam_range};
 pub use rail::{Rail, Train};
-pub use units::{Building, Kind, POST_RADIUS, RAIL_RADIUS};
+pub use units::{Building, DEMOLITION_TICKS, Kind, POST_RADIUS, RAIL_RADIUS};
 
 pub const TICKS_PER_SECOND: u32 = 10;
 const IMMUNE_TICKS: u32 = 5 * TICKS_PER_SECOND;
@@ -625,6 +625,9 @@ impl World {
             new = tile::with_building(new, 0);
             self.buildings.retain(|b| b.at != at);
             self.events.push(Event::BuildingLost { at });
+        } else if tile::building(old) != 0 {
+            // Whoever captures a building saves it from being torn down.
+            self.buildings.iter_mut().filter(|b| b.at == at).for_each(|b| b.gone = None);
         }
         if old & tile::NEAR_POST != 0 {
             new = new & !tile::GUARDED | self.post_flags(at, player) & tile::GUARDED;

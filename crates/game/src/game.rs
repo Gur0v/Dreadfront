@@ -128,6 +128,13 @@ pub enum Action {
     Order(Order),
     Go(Vec2),
     Strike(u32),
+    /// Stops trade with everyone, or starts it again.
+    TradeAll {
+        stop: bool,
+    },
+    /// Says why something isn't possible.
+    Say(&'static str),
+    Unpin,
     Leaderboard,
     Pause,
     Speed,
@@ -213,6 +220,8 @@ pub struct Game {
     next_labels: f64,
     /// Where the troop counts on the fronts are, by attacker and target.
     pub fronts: HashMap<(u32, u32), Vec2>,
+    /// Where each ship was in the last three ticks, the latest last.
+    wakes: HashMap<u32, [Vec2; 3]>,
     /// The troop bar, gliding after the real number.
     pub shown_troops: f64,
     /// Someone new has to be uploaded to the GPU.
@@ -262,6 +271,7 @@ impl Game {
             labels: Vec::new(),
             next_labels: 0.0,
             fronts: HashMap::new(),
+            wakes: HashMap::new(),
             shown_troops: 0.0,
             fresh: true,
         };
@@ -349,9 +359,32 @@ impl Game {
         self.me().troops * self.share as u64 / 100
     }
 
+    /// Where to draw a ship. It cuts the corners between the last tiles it was on, so that it glides
+    /// instead of hopping from tile to tile.
+    pub fn glide(&self, ship: u32, at: u32) -> Vec2 {
+        let Some([a, b, c]) = self.wakes.get(&ship) else { return self.middle_of(at) };
+        let t = self.partial() as f32;
+        // A quadratic B-spline.
+        a.midpoint(*b).lerp(*b, t).lerp(b.lerp(b.midpoint(*c), t), t)
+    }
+
+    /// Notes where the ships are after a tick.
+    fn follow_ships(&mut self) {
+        let world = &self.world;
+        let boats = world.boats.iter().map(|b| (b.id, b.at()));
+        let trade = world.trade.iter().map(|t| (t.id, t.at()));
+        let ships = boats.chain(trade).chain(world.warships.iter().map(|s| (s.id, s.at)));
+        let wake = |(id, at)| {
+            let now = self.middle_of(at);
+            let [_, a, b] = self.wakes.get(&id).copied().unwrap_or([now; 3]);
+            (id, [a, b, now])
+        };
+        self.wakes = ships.map(wake).collect();
+    }
+
     /// How far the time is into the next tick, 0 to 1.
     pub fn partial(&self) -> f64 {
-        if self.paused { 0.0 } else { (self.behind / TICK).min(1.0) }
+        (self.behind / TICK).min(1.0)
     }
 
     /// Alliances to answer: with whom, whether it's a new one, and the ticks left.
@@ -468,6 +501,7 @@ impl Game {
         let orders = std::mem::take(&mut self.orders);
         let undecided = self.world.winner.is_none();
         self.world.step(&orders);
+        self.follow_ships();
         if undecided && self.world.winner.is_some() {
             self.watching = false;
         }
@@ -733,6 +767,13 @@ impl Game {
             Action::Order(order) => self.orders.push(order),
             Action::Go(to) => self.fly = Some(to),
             Action::Strike(target) => self.hit_back(target),
+            Action::TradeAll { stop } => {
+                let others =
+                    (1..self.world.players.len() as u32).filter(|&p| self.world.is_player(p) && p != ME);
+                self.orders.extend(others.map(|on| Order::Embargo { player: ME, on, stop }));
+            }
+            Action::Say(why) => self.say(why),
+            Action::Unpin => self.pinned = None,
             Action::Leaderboard => self.leaderboard ^= true,
             Action::Pause => self.paused ^= true,
             Action::Speed => self.speed = (self.speed + 1) % SPEEDS.len(),

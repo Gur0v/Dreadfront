@@ -444,13 +444,80 @@ impl Hud<'_> {
         }
     }
 
-    /// Whose land the mouse is on.
+    /// Who was picked to deal with, until a click elsewhere.
+    fn pinned(&self) -> Option<u32> {
+        self.game.pinned.filter(|&p| self.game.world.is_player(p))
+    }
+
+    fn info_height(&self) -> f64 {
+        if self.pinned().is_some() { 112.0 } else { 72.0 }
+    }
+
+    /// Buttons for what can be done with a player.
+    fn deeds(&mut self, id: u32, x: f64, y: f64) {
+        let (game, world) = (self.game, &self.game.world);
+        let able = |can: Result<(), &'static str>, action| can.map_or_else(Action::Say, |()| action);
+        let mut deeds = Vec::new();
+        if !game.me().alive() {
+            // Only the way out is left.
+        } else if id == ME {
+            let others = || (1..world.players.len() as u32).filter(|&p| p != ME && world.is_player(p));
+            let stop = others().any(|p| !world.has_embargo(ME, p));
+            let start = others().any(|p| world.has_embargo(ME, p));
+            let stop = stop.then_some(()).ok_or("You trade with nobody");
+            let start = start.then_some(()).ok_or("You already trade with everyone");
+            deeds.push(("Stop all trade", INK, able(stop, Action::TradeAll { stop: true })));
+            deeds.push(("Trade with everyone", INK, able(start, Action::TradeAll { stop: false })));
+        } else {
+            let stop = !world.has_embargo(ME, id);
+            let trade = Action::Order(Order::Embargo { player: ME, on: id, stop });
+            deeds.push((if stop { "Stop trade" } else { "Resume trade" }, INK, trade));
+            let ally = able(world.can_ally(ME, id), Action::Order(Order::Ally { player: ME, with: id }));
+            if world.allied(ME, id) {
+                let give = |troops, gold| {
+                    let gift = Order::Give { player: ME, to: id, troops, gold };
+                    able(world.can_give(ME, id), Action::Order(gift))
+                };
+                deeds.push(("Send troops", INK, give(game.sends(), 0)));
+                deeds.push(("Send gold", INK, give(0, game.me().gold / 3)));
+                let ally =
+                    if world.can_ally(ME, id).is_ok() { ally } else { Action::Say("Too early to extend") };
+                deeds.push(("Extend", ALLIED, ally));
+                deeds.push(("Break", HOSTILE, Action::Order(Order::Betray { player: ME, ally: id })));
+            } else {
+                deeds.push(("Ask for alliance", ALLIED, ally));
+                let target = Action::Order(Order::Target { player: ME, who: id });
+                deeds.push(("Mark as target", HOSTILE, able(world.can_target(ME, id), target)));
+            }
+        }
+        // The words share the room that's left evenly.
+        let close = WIDTH - 2.0 * GAP - 32.0;
+        let words: f64 = deeds.iter().map(|d| self.p.width(d.0, 14.0)).sum();
+        let spare = (close - words) / deeds.len().max(1) as f64 - 4.0;
+        let mut at = x;
+        for (name, ink, action) in deeds {
+            let wide = self.p.width(name, 14.0) + spare;
+            self.block(at, y, wide, 32.0, RAISED);
+            self.press((at, y, wide, 32.0), INK, action);
+            let ink = if matches!(action, Action::Say(_)) { MUTED } else { ink };
+            self.strong(name, 14.0, at + wide / 2.0, y + 16.0, CENTER, ink);
+            at += wide + 4.0;
+        }
+        self.block(x + close, y, 32.0, 32.0, RAISED);
+        self.press((x + close, y, 32.0, 32.0), INK, Action::Unpin);
+        self.icon(Icon::Cross, x + close + 16.0, y + 16.0, 6.0, SOFT);
+    }
+
+    /// Whose land the mouse is on, or who was picked.
     fn info(&mut self) {
         let world = &self.game.world;
-        let pointed = self.game.pointed.map(|p| p.0);
-        let Some(id) = pointed.or(self.game.pinned).filter(|&p| world.is_player(p)) else { return };
+        let pointed = self.game.pointed.map(|p| p.0).filter(|&p| world.is_player(p));
+        let Some(id) = self.pinned().or(pointed) else { return };
         let (player, (x, top)) = (&world.players[id as usize], self.lane());
-        self.panel(x, top, WIDTH, 72.0);
+        self.panel(x, top, WIDTH, self.info_height());
+        if self.pinned().is_some() {
+            self.deeds(id, x + GAP, top + 72.0);
+        }
         let (row, right) = (top + 20.0, x + WIDTH - 16.0);
         self.block(x + 16.0, row - 6.0, 12.0, 12.0, look::color(world, id));
         let ink = if world.allied(id, ME) { ALLIED } else { INK };
@@ -472,9 +539,16 @@ impl Hud<'_> {
             o if o < 50.0 => ", neutral".into(),
             _ => ", friendly".into(),
         };
-        let traitor = if world.is_traitor(id) { ", traitor" } else { "" };
+        let mut traits = String::new();
+        if world.is_traitor(id) {
+            traits += ", traitor";
+        }
+        // Your own ban shows on the button.
+        if world.has_embargo(id, ME) {
+            traits += ", won't trade";
+        }
         let after = x + 44.0 + self.p.width(&name, 16.0);
-        self.text(&format!("{role}{feeling}{traitor}"), 13.0, after, row + 1.0, LEFT, SOFT);
+        self.text(&format!("{role}{feeling}{traits}"), 13.0, after, row + 1.0, LEFT, SOFT);
         let gold = short(player.gold);
         self.text(&gold, 13.0, right, row, RIGHT, GOLD);
         let coin = right - self.p.width(&gold, 13.0) - 12.0;
@@ -523,7 +597,7 @@ impl Hud<'_> {
         let beside = self.w >= WIDTH + 2.0 * (EVENTS + 2.0 * GAP);
         let mut y = if beside { self.h } else { above } - GAP;
         let messages = self.game.toast.is_some() || self.headline().is_some();
-        let highest = self.lane().1 + if messages { 184.0 } else { 80.0 };
+        let highest = self.lane().1 + self.info_height() + if messages { 112.0 } else { GAP };
         // Right after one comes or goes, a click could hit the wrong one.
         let settled = self.game.now - self.game.cards.1 > 0.3;
         let offers = self.game.offers();
@@ -586,7 +660,7 @@ impl Hud<'_> {
     fn messages(&mut self) {
         // Under the panel of whoever the mouse is on.
         let (x, y) = self.lane();
-        let (x, y) = (x + WIDTH / 2.0, y + 72.0 + GAP + 20.0);
+        let (x, y) = (x + WIDTH / 2.0, y + self.info_height() + GAP + 20.0);
         if let Some(line) = self.headline() {
             let wide = self.p.width(line, 20.0) + 32.0;
             self.p.panel(self.rect(x - wide / 2.0, y - 20.0, wide, 40.0), RADIUS, self.s);

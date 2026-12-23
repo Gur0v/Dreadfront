@@ -140,18 +140,21 @@ impl Map<'_> {
 
     fn boats(&mut self) {
         for ship in &self.world.trade {
-            self.ship(self.at(ship.at()), 5.0, Icon::Boat, look::color(self.world, ship.player));
+            let at = self.game.pixel_of(self.game.glide(ship.id, ship.at()));
+            self.ship(at, 5.0, Icon::Boat, look::color(self.world, ship.player));
         }
         for boat in &self.world.boats {
             let color = look::color(self.world, boat.player);
-            let way = self.line(boat.path.iter().rev().copied());
+            let at = self.game.pixel_of(self.game.glide(boat.id, boat.at()));
             if boat.player == ME {
+                let mut way = self.line(boat.path.iter().rev().copied());
+                way.move_to(at);
+                way.line_to(self.at(boat.at()));
                 self.p.stroke(self.zoom.clamp(1.0, 2.5 * self.s), color.with_alpha(0.6), &way);
                 let (to, turn) = (self.at(boat.path[0]), self.game.now * 20.0);
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, turn, HOSTILE, &Circle::new(to, 15.0 * self.s));
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, -turn, HOSTILE, &Circle::new(to, 9.0 * self.s));
             }
-            let at = self.at(boat.at());
             self.ship(at, 5.0, Icon::Boat, color);
             if self.zoom > 2.0 && self.visible(at, 0.0) {
                 let size = (2.2 * self.zoom).clamp(9.0, 16.0) * self.s;
@@ -170,7 +173,7 @@ impl Map<'_> {
 
     fn warships(&mut self) {
         for ship in &self.world.warships {
-            let at = self.at(ship.at);
+            let at = self.game.pixel_of(self.game.glide(ship.id, ship.at));
             let picked = self.game.fleet.contains(&ship.id);
             self.ship(at, 11.0, Icon::Warship, look::color(self.world, ship.player));
             if picked || ship.prey.is_some() {
@@ -275,7 +278,7 @@ impl Map<'_> {
             let progress = if !ready {
                 Some(part(b.done - tick, b.kind.build_ticks()))
             } else if let Some(gone) = b.gone {
-                Some(1.0 - part(gone.saturating_sub(tick), 300))
+                Some(1.0 - part(gone.saturating_sub(tick), sim::DEMOLITION_TICKS))
             } else {
                 let next = b.tubes.iter().min().filter(|t| **t > tick);
                 next.map(|t| part((t - tick).min(sim::SILO_RELOAD), sim::SILO_RELOAD))
