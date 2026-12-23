@@ -240,7 +240,7 @@ impl Hud<'_> {
                 hovered = Some((tool, i, bx + size / 2.0));
             }
             let (ink, quiet) = if picked { (PANEL, PANEL) } else { (INK.with_alpha(fade), MUTED) };
-            self.icon(tool_icon(tool), bx + 22.0, by + 25.0, 9.0, ink);
+            self.icon(tool_icon(tool), bx + 22.0, by + 26.0, 10.0, ink);
             self.text(&((i + 1) % 10).to_string(), 11.0, bx + 5.0, by + 9.0, LEFT, quiet);
             let owned = match tool {
                 Tool::Build(kind) => me.levels[kind as usize],
