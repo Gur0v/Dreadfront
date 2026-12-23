@@ -1,0 +1,12 @@
+[package]
+name = "shader-builder"
+version = "0.1.0"
+edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[dependencies]
+spirv-builder = "0.11"
+
+# On its own, because it needs the nightly and the game doesn't.
+[workspace]

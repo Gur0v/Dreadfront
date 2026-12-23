@@ -1,7 +1,6 @@
 //! The rules of Dreadfront. Every machine in a match runs this on the same orders and must
 //! end up with the same world: no clocks, no randomness from outside, and only the float
 //! operations that round the same everywhere (see `math`).
-#![feature(portable_simd)]
 
 mod bots;
 mod chart;
@@ -15,7 +14,8 @@ mod rail;
 mod units;
 
 use std::collections::BTreeMap;
-use std::simd::prelude::*;
+
+use wide::u32x8;
 
 pub use combat::Attack;
 pub use diplomacy::{ALLIANCE_TICKS, Alliance, RENEW_TICKS, Request};
@@ -258,6 +258,20 @@ pub struct World {
     lanes: navy::Lanes,
     search: units::Search,
     chart: chart::Chart,
+}
+
+/// The number of tiles that [`owned`] looks at.
+const LANES: usize = 16;
+
+/// Which of the tiles from here on are the player's, one bit for each.
+#[inline(always)]
+fn owned(tiles: &[u32], from: usize, player: u32) -> u32 {
+    let tiles: &[u32; LANES] = tiles[from..].first_chunk().expect("inside the map");
+    let half = |i: usize| {
+        let tiles = u32x8::from_array(*tiles[i..].first_chunk().expect("16 tiles"));
+        (tiles & u32x8::splat(0xffff)).simd_eq(u32x8::splat(player)).to_bitmask()
+    };
+    half(0) | half(8) << 8
 }
 
 impl World {
@@ -521,26 +535,20 @@ impl World {
     }
 
     /// The player's tiles with a neighbor that isn't theirs, 16 at a time. The first and last
-    /// rows are left out: maps end in water.
+    /// rows and the end of the one before are left out: maps end in water.
     fn edge(&self, player: u32) -> impl Iterator<Item = u32> {
-        const LANES: usize = 16;
         let w = self.width as usize;
-        let last = self.tiles.len() - w;
+        let last = self.tiles.len() - w - LANES;
         let range = match self.players[player as usize].rows {
             Some((top, bottom)) => (top as usize * w).max(w)..((bottom as usize + 1) * w).min(last),
             None => 0..0,
         };
         let end = range.end;
         range.step_by(LANES).flat_map(move |at| {
-            let mine = |from: usize| {
-                let tiles = Simd::<u32, LANES>::load_or_default(&self.tiles[from..]);
-                (tiles & Simd::splat(0xffff)).simd_eq(Simd::splat(player))
-            };
-            let here = mine(at);
-            let mut edge = 0;
-            if here.any() {
-                let inside = mine(at - 1) & mine(at + 1) & mine(at - w) & mine(at + w);
-                edge = (here & !inside).to_bitmask();
+            let mine = |from| owned(&self.tiles, from, player);
+            let mut edge = mine(at);
+            if edge != 0 {
+                edge &= !(mine(at - 1) & mine(at + 1) & mine(at - w) & mine(at + w));
             }
             std::iter::from_fn(move || {
                 let lane = (edge != 0).then(|| edge.trailing_zeros())?;

@@ -17,8 +17,5 @@ vello = "0.12"
 wgpu = { version = "30", features = ["spirv"] }
 winit = "0.30"
 
-[build-dependencies]
-spirv-builder = "0.11"
-
 [lints]
 workspace = true

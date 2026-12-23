@@ -21,10 +21,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_arch, values("spirv
 [profile.dev]
 opt-level = 1
 
-# The shader compiler runs inside the build script.
-[profile.dev.build-override]
-opt-level = 3
-
 [profile.release]
 lto = "thin"
 codegen-units = 1

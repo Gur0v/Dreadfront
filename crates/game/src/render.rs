@@ -26,7 +26,7 @@ impl Renderer {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, world: &World) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shaders"),
-            source: wgpu::util::make_spirv(include_bytes!(env!("SHADERS_SPV"))),
+            source: wgpu::util::make_spirv(include_bytes!(concat!(env!("OUT_DIR"), "/shaders.spv"))),
         });
         let tiles = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tiles"),

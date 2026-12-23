@@ -1,0 +1,4 @@
+# Must match the nightly that rust-gpu (spirv-builder) is built for; bump both together.
+[toolchain]
+channel = "nightly-2026-08-15"
+components = ["rust-src", "rustc-dev", "llvm-tools"]

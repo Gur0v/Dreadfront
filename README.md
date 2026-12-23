@@ -26,14 +26,15 @@ Pick how strong the nations are, click where to start, then own 80% of the land.
 | `P`, `,` and `.` | Pause, slower, faster |
 | `Esc` | Put away the tool, the menu, the ships |
 
-You need `rustup` (it fetches the pinned nightly), a C++ compiler, a Vulkan, Metal or DX12 GPU and, on x86, a CPU with AVX2.
-The first build is slow because it also builds the shader compiler.
+You need `rustup` (it fetches stable Rust, and a pinned nightly just for the shaders), a C++ compiler, a Vulkan, Metal or DX12 GPU and, on x86, a CPU with AVX2.
+The first build is slow because it also builds the shader compiler. When you update rust-gpu, update the nightly in
+`crates/shaders/rust-toolchain.toml` with it: each release works with exactly one.
 
 | Crate | What it is |
 |---|---|
 | `tile` | How one map tile is packed into a `u32`, shared by the CPU and the GPU |
-| `sim` | The deterministic game rules, nations and tribes, with no other dependencies |
-| `shaders` | GPU code, compiled from Rust with rust-gpu |
+| `sim` | The deterministic game rules, nations and tribes |
+| `shaders` | GPU code, compiled from Rust with rust-gpu by `shaders/builder`, on its own toolchain |
 | `game` | The window, input and renderer (winit + wgpu), and the HUD (Vello) |
 
 Tests: `cargo test --workspace`. Commits follow [Conventional Commits](https://www.conventionalcommits.org).

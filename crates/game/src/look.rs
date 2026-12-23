@@ -127,7 +127,6 @@ pub fn place(world: &World, labels: &mut Vec<Label>, me: u32) {
             }
         }
         let mut last = 0;
-        #[expect(clippy::needless_range_loop, reason = "it goes one past the end")]
         for x in 0..=w {
             let owner = if x < w { tile::owner(world.tiles[row + x * STEP as usize]) } else { 0 };
             // Rectangles end where the owner changes or the land above gets lower.
