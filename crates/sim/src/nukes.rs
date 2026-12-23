@@ -112,6 +112,33 @@ impl World {
         ((at % self.width) as f64 + 0.5, (at / self.width) as f64 + 0.5)
     }
 
+    /// The way an atom or hydrogen bomb takes.
+    pub(crate) fn flight(&self, from: u32, to: u32, flip: bool) -> Vec<(f32, f32)> {
+        arc(self.middle_of(from), self.middle_of(to), 10.0, flip)
+    }
+
+    /// How many of a SAM's tubes will be loaded in time to hit a nuke launched at a tick.
+    pub(crate) fn shots(
+        &self,
+        sam: &crate::Building,
+        (from, to): (u32, u32),
+        path: &[(f32, f32)],
+        launched: u32,
+    ) -> usize {
+        let far = |p: (f32, f32), at: u32| {
+            let (x, y) = self.middle_of(at);
+            let (dx, dy) = (p.0 as f64 - x, p.1 as f64 - y);
+            (dx * dx + dy * dy).sqrt()
+        };
+        // The last point is the blast itself: too late.
+        let last = path.iter().enumerate().take(path.len().saturating_sub(1)).rev().find(|&(_, &p)| {
+            far(p, from).min(far(p, to)) <= EXPOSED as f64 && far(p, sam.at) <= sam_range(sam.level) as f64
+        });
+        let Some((step, &p)) = last else { return 0 };
+        let latest = (launched + step as u32 + 1) as f64 - far(p, sam.at) / INTERCEPTOR_SPEED;
+        sam.tubes.iter().filter(|&&t| t as f64 <= latest).count()
+    }
+
     /// The tile of the silo that would fire, or why none can.
     pub fn can_nuke(&self, player: u32, weapon: Weapon, at: u32) -> Result<u32, &'static str> {
         if !self.is_player(player) || at as usize >= self.tiles.len() || weapon == Weapon::Warhead {
@@ -159,7 +186,7 @@ impl World {
             let above = (end.0, (end.1 - 60.0).max(0.0));
             arc(start, above, (distance / 14.0).clamp(10.0, 60.0), flip)
         } else {
-            arc(start, end, 10.0, flip)
+            self.flight(from, to, flip)
         };
         self.nukes.push(Nuke { player, weapon, from, to, launched: self.tick, path, doomed: None });
         self.events.push(Event::Launched { by: player, weapon, at: to });

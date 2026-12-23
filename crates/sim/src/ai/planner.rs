@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::math::{exp, pow};
 use crate::nukes::sam_range;
-use crate::{Difficulty, Kind, Order, Role, Weapon, World, map};
+use crate::{Difficulty, Kind, Order, Role, TradeShip, Weapon, World, map};
 
 /// Troops a tile of plains costs, before the odds.
 const PLAINS: f64 = 80.0;
@@ -56,9 +56,66 @@ fn value(kind: Kind) -> f64 {
     }
 }
 
-/// Ticks between decisions.
-fn pace(skill: Difficulty) -> u32 {
-    skill.pick([45, 45, 25, 10])
+/// How a planner judges. Shares are of its largest possible army unless they say otherwise.
+struct Wits {
+    /// Ticks between decisions.
+    pace: u32,
+    /// Stays home when marching on free land,
+    settling: f64,
+    /// when meeting an attacker,
+    defending: f64,
+    /// and when attacking.
+    attacking: f64,
+    /// How much more than an attacker's army it sends to meet it.
+    answer: f64,
+    /// The share of the army that opens the match.
+    opening: f64,
+    /// The lead in troops it wants over a nation, and over any victim when its own army is full.
+    lead: f64,
+    full_lead: f64,
+    /// Calls off attacks on armies this many times larger.
+    hopeless: f64,
+    /// Ports and factories for each city.
+    trade: f64,
+    /// Cities before the first silo.
+    silo: f64,
+    /// Ticks between boats to free and tribal land, roughly.
+    raids: u32,
+}
+
+/// The settings that won the most matches against others in `examples/arena.rs`.
+const GENIUS: Wits = Wits {
+    pace: 5,
+    settling: 0.2,
+    defending: 0.2,
+    attacking: 0.3,
+    answer: 1.2,
+    opening: 0.4,
+    lead: 1.1,
+    full_lead: 0.7,
+    hopeless: 2.5,
+    trade: 0.5,
+    silo: 7.0,
+    raids: 100,
+};
+const HARD: Wits = Wits {
+    pace: 25,
+    settling: 0.12,
+    defending: 0.1,
+    attacking: 0.3,
+    answer: 1.0,
+    opening: 0.5,
+    lead: 1.3,
+    full_lead: 0.7,
+    hopeless: f64::INFINITY,
+    trade: 1.0,
+    silo: 4.0,
+    raids: 250,
+};
+const MEDIUM: Wits = Wits { pace: 45, ..HARD };
+
+fn wits(skill: Difficulty) -> &'static Wits {
+    skill.pick([&MEDIUM, &MEDIUM, &HARD, &GENIUS])
 }
 
 fn room(tiles: f64) -> f64 {
@@ -68,8 +125,7 @@ fn room(tiles: f64) -> f64 {
 impl World {
     pub(crate) fn plan(&self, player: u32) -> Vec<Order> {
         let me = &self.players[player as usize];
-        let every = pace(me.skill);
-        if !(self.tick + map::hash(player, 1, 17) / 128).is_multiple_of(every) {
+        if !(self.tick + map::hash(player, 1, 17) / 128).is_multiple_of(wits(me.skill).pace) {
             return Vec::new();
         }
         let mut orders = Vec::new();
@@ -135,19 +191,28 @@ impl World {
         let mine = me.tiles as f64;
         let mut gain = room(mine + tiles * share) - room(mine) + estates[target as usize] * share;
         if share >= 1.0 {
-            // Prices make a city, worth 250K troops, cost about a million.
-            gain += them.gold as f64 / 4.0;
+            // What the gold buys in cities, worth 250K troops each. The first ones are cheap.
+            let price =
+                if me.skill == Difficulty::Impossible { self.price(player, Kind::City) } else { 1_000_000 };
+            gain += them.gold as f64 * 250_000.0 / price as f64;
         }
         let need = (price * 0.6 * tiles).max(troops / 0.6);
         War { target, need, gain, sent, army }
     }
 
     /// Sends armies over land. Returns the troops that are still free to go.
-    fn wage(&self, player: u32, scene: &Scene, orders: &mut Vec<Order>) -> f64 {
+    pub(crate) fn wage(&self, player: u32, scene: &Scene, orders: &mut Vec<Order>) -> f64 {
         let fronts = &scene.fronts;
         let me = &self.players[player as usize];
+        let wits = wits(me.skill);
         let max = self.max_troops(player) as f64;
         let mut home = me.troops as f64;
+        for a in self.attacks.iter().filter(|a| a.player == player && a.home.is_none()) {
+            let them = self.players[a.target as usize].troops as f64;
+            if a.target != tile::NOBODY && them > wits.hopeless * a.troops && a.troops > 0.02 * max {
+                orders.push(Order::Retreat { player, target: a.target });
+            }
+        }
         let mut attack = |target, troops: f64, home: &mut f64| {
             if troops >= 100.0 {
                 *home -= troops;
@@ -161,15 +226,15 @@ impl World {
                 continue;
             }
             besieged |= a.troops > 0.2 * home;
-            let spare = home - 0.1 * max;
+            let spare = home - wits.defending * max;
             if spare > a.troops {
-                attack(a.player, a.troops, &mut home);
+                attack(a.player, spare.min(wits.answer * a.troops), &mut home);
             }
         }
         if let Some(free) = fronts.get(&tile::NOBODY) {
-            let left = home - 0.12 * max;
+            let left = home - wits.settling * max;
             let useful = free.tiles * FREE * 60.0 - self.marching(player, tile::NOBODY);
-            let troops = if me.attacked { left.min(useful) } else { home / 2.0 };
+            let troops = if me.attacked { left.min(useful) } else { home * wits.opening };
             attack(tile::NOBODY, troops, &mut home);
         }
         if besieged {
@@ -182,13 +247,13 @@ impl World {
             others.filter(|t| self.role(t.0) != Role::Tribe).map(|t| t.1).fold(0.0, f64::max)
         };
         let wars = fronts.iter().filter(|f| *f.0 != tile::NOBODY).filter_map(|(&target, front)| {
-            let kept = (0.3 * max).max(0.3 * threat(target));
+            let kept = (wits.attacking * max).max(0.3 * threat(target));
             let spare = (home - kept).max(0.0);
             let mut war = self.weigh(player, target, front, spare, &scene.estates);
             let them = &self.players[target as usize];
             let tribe = them.role == Role::Tribe;
-            let good = war.army >= if tribe { 1.0 } else { 1.3 } * them.troops as f64;
-            let bursting = home > 0.8 * max && war.army > 0.7 * them.troops as f64;
+            let good = war.army >= if tribe { 1.0 } else { wits.lead } * them.troops as f64;
+            let bursting = home > 0.8 * max && war.army > wits.full_lead * them.troops as f64;
             war.gain *= self.grudge(player, target);
             (spare > 0.0 && (good || bursting)).then_some(war)
         });
@@ -219,9 +284,6 @@ impl World {
         }
         if self.players[player as usize].skill < Difficulty::Impossible {
             return grudge;
-        }
-        if self.giant() == Some(target) {
-            grudge *= 1.5;
         }
         // Whoever fights elsewhere can't fight back.
         let busy = |a: &&crate::Attack| a.target == target && a.player != player && a.home.is_none();
@@ -374,6 +436,7 @@ impl World {
     /// What to spend gold on.
     pub(crate) fn develop(&self, player: u32, scene: &Scene) -> Option<Order> {
         let me = &self.players[player as usize];
+        let wits = wits(me.skill);
         let levels = |k: Kind| me.levels[k as usize] as f64;
         let affords = |k: Kind| me.gold >= self.price(player, k);
         let foes = scene.fronts.keys().copied().filter(|f| scene.near.contains(f));
@@ -395,12 +458,15 @@ impl World {
         let nuked = (1..self.players.len() as u32).any(|p| {
             p != player && !self.allied(p, player) && self.players[p as usize].levels[Kind::Silo as usize] > 0
         });
-        // They guard the player's trade and take that of others.
+        // They guard the player's trade and take that of others. Harder nations place them better.
         let fleet = self.warships.iter().filter(|s| s.player == player).count() as f64;
-        if fleet < (levels(Kind::Port) / 2.0).floor().min(3.0) && me.gold >= self.warship_price(player) {
+        if me.skill < Difficulty::Hard
+            && fleet < (levels(Kind::Port) / 2.0).floor().min(3.0)
+            && me.gold >= self.warship_price(player)
+        {
             let port = self.buildings.iter().filter(|b| b.kind == Kind::Port && self.owner(b.at) == player);
             let ports: Vec<u32> = port.map(|b| b.at).collect();
-            let port = ports[self.roll(player, 9, ports.len() as u32) as usize];
+            let port = *ports.get(self.roll(player, 9, ports.len() as u32) as usize)?;
             let sea = self.neighbors(port).find(|&n| self.tiles[n as usize] & tile::OCEAN != 0);
             return sea.map(|at| Order::Warship { player, at });
         }
@@ -408,9 +474,9 @@ impl World {
             Kind::Port
         } else if nuked && cities >= 3.0 && levels(Kind::Sam) < (cities * 0.25).ceil() {
             Kind::Sam
-        } else if cities >= 4.0 && levels(Kind::Silo) < (cities * 0.15).ceil().min(3.0) {
+        } else if cities >= wits.silo && levels(Kind::Silo) < (cities * 0.15).ceil().min(3.0) {
             Kind::Silo
-        } else if cities >= 1.0 && trade < cities {
+        } else if cities >= 1.0 && trade < wits.trade * cities {
             if scene.coastal && levels(Kind::Port) <= levels(Kind::Factory) * 2.0 {
                 Kind::Port
             } else {
@@ -439,20 +505,53 @@ impl World {
             .or_else(|| raise(None))
     }
 
-    /// Nukes where they do more harm than they cost, enough of them at once to get past SAMs.
-    pub(crate) fn bombard(&self, player: u32, scene: &Scene) -> Vec<Order> {
+    /// The tubes that would shoot at a nuke fired now, on the arc where there are fewer, and
+    /// whether that's the flipped one.
+    fn guards(&self, player: u32, from: u32, to: u32) -> (usize, bool) {
+        let foe = |b: &&crate::Building| {
+            let owner = self.owner(b.at);
+            b.kind == Kind::Sam && b.done <= self.tick && owner != player && !self.allied(player, owner)
+        };
+        let sams: Vec<_> = self.buildings.iter().filter(foe).collect();
+        let on = |flip| {
+            let path = self.flight(from, to, flip);
+            sams.iter().map(|sam| self.shots(sam, (from, to), &path, self.tick)).sum::<usize>()
+        };
+        let (up, down) = (on(false), on(true));
+        (up.min(down), down < up)
+    }
+
+    /// Nukes where they do far more harm than they cost: the largest cities, or the SAMs that
+    /// guard them, with enough bombs at once to get one through. Also returns whether to save up
+    /// for a better strike than the player can pay for now.
+    pub(crate) fn bombard(&self, player: u32, scene: &Scene) -> (Vec<Order>, bool) {
         let me = &self.players[player as usize];
         if me.finished[Kind::Silo as usize] == 0 || me.gold < self.weapon_price(Weapon::Atom) {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let ready = |b: &crate::Building| b.tubes.iter().filter(|&&t| t <= self.tick).count();
-        let silos = self.buildings.iter().filter(|b| b.kind == Kind::Silo && self.owner(b.at) == player);
-        let tubes: usize = silos.map(ready).sum();
-        let (giant, aimed) = (self.giant(), self.nukes.iter().filter(|n| n.player == player).map(|n| n.to));
-        let aimed: Vec<u32> = aimed.collect();
+        let silos = self.buildings.iter().filter(|b| b.kind == Kind::Silo && b.done <= self.tick);
+        let silos: Vec<_> = silos.filter(|b| self.owner(b.at) == player && ready(b) > 0).collect();
+        let tubes: usize = silos.iter().map(|b| ready(b)).sum();
         let fair = |p: u32| {
             p != tile::NOBODY && p != player && self.role(p) != Role::Tribe && !self.allied(player, p)
         };
+        let near = |a: u32, b: u32, reach: u32| self.distance(a, b) <= reach * reach;
+        let full = |b: &crate::Building| value(b.kind) * b.level as f64;
+        let theirs: Vec<_> = self.buildings.iter().filter(|b| fair(self.owner(b.at))).collect();
+        let mine: Vec<_> = self.buildings.iter().filter(|b| self.owner(b.at) == player).collect();
+        let sams: Vec<_> = theirs.iter().filter(|b| b.kind == Kind::Sam && b.done <= self.tick).collect();
+        // A SAM is worth its share of half of what it guards, too: the next bombs get that.
+        let worth = |b: &crate::Building| {
+            let guards = |s: &crate::Building, at: u32| near(s.at, at, sam_range(s.level));
+            if b.kind != Kind::Sam {
+                return full(b);
+            }
+            let guarded = theirs.iter().filter(|o| o.kind != Kind::Sam && guards(b, o.at));
+            let shared = |at: u32| sams.iter().filter(|s| guards(s, at)).count().max(1) as f64;
+            full(b) + 0.5 * guarded.map(|o| full(o) / shared(o.at)).sum::<f64>()
+        };
+        let worth: Vec<f64> = theirs.iter().map(|b| worth(b)).collect();
         // Neither the player's own land nor an ally's suffers much.
         let clear = |weapon: Weapon, at: u32| {
             let (inner, outer) = weapon.radii();
@@ -460,59 +559,123 @@ impl World {
             mine <= inner * inner / 2 + 200
                 && self.blast_betrays(player, at, weapon.radii(), weapon.betrayal()).is_empty()
         };
-        let mut best = (2.5, None);
-        for goal in self.buildings.iter().filter(|b| fair(self.owner(b.at))) {
+        let limit = self.max_troops(player) as f64;
+        let rival = |p: u32, share: f64| self.max_troops(p) as f64 > share * limit;
+        // Harm to one of many rivals mostly helps the others. Harm to the last one wins.
+        let rivals = (1..self.players.len() as u32).filter(|&p| fair(p) && rival(p, 0.5)).count();
+        // Near the end, half the price in hand is worth waiting for the rest.
+        let soon = if rivals <= 3 { 2 * me.gold } else { me.gold };
+        let mut best = ((2.5 * rivals as f64).clamp(4.0, 25.0), None);
+        for goal in &theirs {
             let who = self.owner(goal.at);
             let them = &self.players[who as usize];
-            let near = |b: u32, reach: u32| self.distance(b, goal.at) <= reach * reach;
-            if aimed.iter().any(|&a| near(a, 60)) {
+            if self.nukes.iter().any(|n| n.player == player && near(n.to, goal.at, 60)) {
                 continue;
             }
-            let reason = if giant == Some(who) {
+            let reason = if rival(who, 0.8) {
                 1.5
             } else if scene.fronts.contains_key(&who) {
                 1.2
             } else {
-                0.6
+                0.2
             };
-            let guards = self.buildings.iter().filter(|b| b.kind == Kind::Sam && b.done <= self.tick);
-            let guards =
-                guards.filter(|b| self.owner(b.at) != player && !self.allied(player, self.owner(b.at)));
-            let guards: usize =
-                guards.filter(|b| near(b.at, sam_range(b.level) + 10)).map(|b| b.tubes.len()).sum();
+            let silo = silos.iter().map(|b| b.at).min_by_key(|&b| (self.distance(b, goal.at), b));
+            let mut guards = None;
             for (weapon, hits) in [(Weapon::Atom, 1600.0), (Weapon::Hydrogen, 25_000.0), (Weapon::Mirv, 0.0)]
             {
                 let price = self.weapon_price(weapon);
-                let count = if weapon == Weapon::Mirv { 1 } else { guards + 1 };
-                if count > tubes || price * count as u64 > me.gold {
-                    continue;
-                }
                 let harm = if weapon == Weapon::Mirv {
                     0.8 * scene.estates[who as usize] + 0.9 * them.troops as f64
                 } else {
-                    let hit = self.buildings.iter().filter(|b| near(b.at, weapon.radii().1));
-                    let hit = hit.map(|b| {
-                        let owner = self.owner(b.at);
-                        value(b.kind)
-                            * b.level as f64
-                            * if owner == player {
-                                -1.0
-                            } else if fair(owner) {
-                                1.0
-                            } else {
-                                0.0
-                            }
-                    });
-                    hit.sum::<f64>() + them.troops as f64 * (1.0 - exp(-5.0 * hits / them.tiles as f64))
+                    let reach = weapon.radii().1;
+                    let hit = theirs.iter().zip(&worth).filter(|(b, _)| near(b.at, goal.at, reach));
+                    let own = mine.iter().filter(|b| near(b.at, goal.at, reach)).map(|b| full(b));
+                    hit.map(|h| h.1).sum::<f64>() - own.sum::<f64>()
+                        + them.troops as f64 * (1.0 - exp(-5.0 * hits / them.tiles as f64))
                 };
-                let rate = reason * harm / (price as f64 * count as f64 / 4.0);
-                if rate > best.0 && clear(weapon, goal.at) {
-                    best = (rate, Some((weapon, goal.at, count)));
+                let rate = |count: usize| reason * harm / (price as f64 * count as f64 / 4.0);
+                // Working out who could shoot takes longest.
+                let Some(silo) = silo.filter(|_| soon >= price && rate(1) > best.0) else { continue };
+                let (shots, flip) = if weapon == Weapon::Mirv {
+                    (0, false)
+                } else {
+                    *guards.get_or_insert_with(|| self.guards(player, silo, goal.at))
+                };
+                // SAMs pick hydrogen bombs out first. Those wait until atom bombs drew all fire.
+                if weapon == Weapon::Hydrogen && shots > 0 {
+                    continue;
+                }
+                let count = shots + 1;
+                let able = count <= tubes && price * count as u64 <= soon;
+                if able && rate(count) > best.0 && clear(weapon, goal.at) {
+                    best = (rate(count), Some((weapon, goal.at, count, flip)));
                 }
             }
         }
-        let Some((weapon, at, count)) = best.1 else { return Vec::new() };
-        (0..count).map(|i| Order::Nuke { player, weapon, at, flip: i % 2 == 0 }).collect()
+        let Some((weapon, at, count, flip)) = best.1 else { return (Vec::new(), false) };
+        if self.weapon_price(weapon) * count as u64 > me.gold {
+            return (Vec::new(), true);
+        }
+        ((0..count).map(|_| Order::Nuke { player, weapon, at, flip }).collect(), false)
+    }
+
+    /// The trade ships a warship posted at `at` could take, less the warships it would meet.
+    fn booty(&self, player: u32, at: u32) -> f64 {
+        let foe = |p: u32| p != player && !self.allied(p, player);
+        let near = |t: u32, reach: u32| self.distance(t, at) <= reach * reach;
+        let traders = self.trade.iter().filter(|t| foe(t.player) && foe(self.owner(t.to)));
+        let traders = traders.filter(|t| near(t.at(), 100)).count() as f64;
+        let foes = self.warships.iter().filter(|s| foe(s.player) && near(s.at, 130)).count() as f64;
+        let friends = self.warships.iter().filter(|s| s.player == player && near(s.post, 100)).count() as f64;
+        traders / (1.0 + friends) - 5.0 * (foes - friends).max(0.0)
+    }
+
+    /// Posts warships on others' busiest trade routes, close enough to a port for repairs.
+    pub(crate) fn hunt(&self, player: u32) -> Option<Order> {
+        let me = &self.players[player as usize];
+        if me.finished[Kind::Port as usize] == 0 || self.roll(player, 61, 2) != 0 {
+            return None;
+        }
+        let foe = |p: u32| p != player && !self.allied(p, player);
+        let ports = self.buildings.iter().filter(|b| b.kind == Kind::Port && self.owner(b.at) == player);
+        let ports: Vec<u32> = ports.map(|b| b.at).collect();
+        let traders = self.trade.iter().filter(|t| foe(t.player) && foe(self.owner(t.to))).map(TradeShip::at);
+        let traders: Vec<u32> =
+            traders.filter(|&t| ports.iter().any(|&p| self.distance(p, t) <= 140 * 140)).collect();
+        let salt = self.roll(player, 60, 1 << 30);
+        let spots = (0..12)
+            .filter_map(|i| traders.get(map::hash(salt, i, 34) as usize % traders.len().max(1)).copied());
+        let (rate, at) = spots.map(|at| (self.booty(player, at), at)).max_by(|a, b| a.0.total_cmp(&b.0))?;
+        let fleet: Vec<_> = self.warships.iter().filter(|s| s.player == player).collect();
+        let room = fleet.len() < (me.levels[Kind::Port as usize] as usize / 2).min(5);
+        if room && rate >= 6.0 && self.can_buy_warship(player, at).is_ok() {
+            return Some(Order::Warship { player, at });
+        }
+        let posted = fleet.iter().filter(|s| !s.docking).map(|s| (self.booty(player, s.post), s.id));
+        let (worst, ship) = posted.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        (rate > 2.0 * worst.max(0.0) + 1.0).then_some(Order::MoveWarship { player, ship, at })
+    }
+
+    /// Stops trade with whoever the player hates, and resumes it later. Impossible nations also
+    /// starve strong neighbors: their ships find other ports, and trade pays both sides.
+    pub(crate) fn blockade(&self, player: u32, scene: &Scene) -> Option<Order> {
+        let me = &self.players[player as usize];
+        let has_port = |p: &u32| *p != player && self.count(*p, Kind::Port) > 0;
+        let ports: Vec<u32> = (1..self.players.len() as u32).filter(has_port).collect();
+        let open = ports.iter().filter(|&&p| self.trades(player, p)).count();
+        let strong = 1.2 * self.max_troops(player) as f64;
+        let rival = |p: u32| {
+            me.skill == Difficulty::Impossible
+                && scene.near.contains(&p)
+                && self.max_troops(p) as f64 > strong
+        };
+        ports.into_iter().find_map(|on| {
+            // Those that come with an attack end by themselves.
+            let stopped = self.embargoes.get(&(player, on)) == Some(&u32::MAX);
+            let bad = !self.allied(player, on) && (self.opinion(player, on) < -50.0 || rival(on));
+            let stop = bad && (stopped || open > 4);
+            (stop != stopped).then_some(Order::Embargo { player, on, stop })
+        })
     }
 
     /// Ships troops behind someone too weak or too busy to stop them.
@@ -561,17 +724,27 @@ impl World {
     }
 
     fn expand(&self, player: u32, scene: &Scene, home: f64, orders: &mut Vec<Order>) {
-        let hard = self.players[player as usize].skill >= Difficulty::Hard;
+        let skill = self.players[player as usize].skill;
+        let (wits, hard) = (wits(skill), skill >= Difficulty::Hard);
         // Nukes first: buildings can always use up all gold.
+        let mut saving = false;
         if hard {
-            orders.extend(self.bombard(player, scene));
+            let (nukes, wait) = self.bombard(player, scene);
+            orders.extend(nukes);
+            saving = wait;
+            orders.extend(self.hunt(player));
+            if self.roll(player, 70, 50 / wits.pace) == 0 {
+                orders.extend(self.blockade(player, scene));
+            }
         } else {
             orders.extend(self.aim(player));
         }
-        orders.extend(self.develop(player, scene));
+        if !saving {
+            orders.extend(self.develop(player, scene));
+        }
         // As often for those who think fast as for those who think slowly.
-        let every = pace(self.players[player as usize].skill);
-        if self.roll(player, 5, if scene.fronts.is_empty() { 125 } else { 250 } / every) == 0 {
+        let every = if scene.fronts.is_empty() { 125 } else { wits.raids };
+        if self.roll(player, 5, every / wits.pace) == 0 {
             orders.extend(self.raid(player, home as u64));
         } else if hard && self.roll(player, 6, 3) == 0 {
             orders.extend(self.embark(player, scene, home));

@@ -42,9 +42,9 @@ pub struct TradeShip {
     pub path: Rc<[u32]>,
     pub step: usize,
     /// Tiles sailed.
-    sailed: u32,
+    pub(crate) sailed: u32,
     /// Taken by a warship: only the captor gets paid.
-    captured: bool,
+    pub(crate) captured: bool,
 }
 
 impl TradeShip {

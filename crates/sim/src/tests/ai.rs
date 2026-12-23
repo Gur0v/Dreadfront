@@ -74,11 +74,82 @@ fn planners_fire_enough_nukes_to_get_past_sams() {
         w.upgrade(1, at(95, 90));
     }
     run(&mut w, 400);
+    let bombard = |w: &World| w.bombard(1, &w.scene(1));
     // Too little for bigger bombs.
     w.players[1].gold = 3_000_000;
-    assert_eq!(w.bombard(1, &w.scene(1)).len(), 2, "one for the SAM and one for the city");
+    let (nukes, _) = bombard(&w);
+    assert_eq!(nukes.len(), 2, "one for the SAM and one for the city");
     w.players[1].gold = 1_000_000;
-    assert!(w.bombard(1, &w.scene(1)).is_empty(), "one alone would be wasted");
+    assert_eq!(bombard(&w), (vec![], true), "one alone would be wasted, so it saves up");
+
+    // A hydrogen bomb would be shot down first. Atom bombs draw the fire, then it flies.
+    w.players[1].gold = 50_000_000;
+    let guarded = |w: &World| w.buildings.iter().any(|b| b.kind == Kind::Sam && b.tubes[0] <= w.tick);
+    assert!(guarded(&w));
+    let (nukes, _) = bombard(&w);
+    assert!(!nukes.iter().any(|o| matches!(o, Order::Nuke { weapon: Weapon::Hydrogen, .. })), "{nukes:?}");
+}
+
+#[test]
+fn planners_post_warships_where_others_trade() {
+    let mut w = cold_war();
+    w.players[1].skill = Difficulty::Hard;
+    w.upgrade(1, at(99, 60));
+    run(&mut w, 1);
+    w.trade.clear();
+    let hunt = |w: &mut World| {
+        (0..200).find_map(|_| {
+            w.tick += 1;
+            w.hunt(1)
+        })
+    };
+    assert_eq!(hunt(&mut w), None, "nothing to steal");
+    // On their way to someone else.
+    for id in 0..8 {
+        let path = vec![at(125, 40 + id); 50].into();
+        let to = at(130, 5);
+        w.trade.push(TradeShip { id, player: 2, from: 0, to, path, step: 0, sailed: 30, captured: false });
+    }
+    let order = hunt(&mut w);
+    assert!(matches!(order, Some(Order::Warship { at: to, .. }) if to % W == 125), "{order:?}");
+    // One far from any trade moves there.
+    w.buy_warship(1, at(125, 125));
+    w.warships[0].post = at(5, 5);
+    w.players[1].gold = 0;
+    let order = hunt(&mut w);
+    assert!(matches!(order, Some(Order::MoveWarship { at: to, .. }) if to % W == 125), "{order:?}");
+}
+
+#[test]
+fn planners_block_trade_with_those_they_hate() {
+    let roles = [vec![Role::Nation; 8], vec![Role::Tribe; 2]].concat();
+    let mut w = World::new(512, 256, 3, Difficulty::Hard, &roles);
+    w.players.iter_mut().for_each(|p| p.levels[Kind::Port as usize] = 1);
+    let blockade = |w: &World| w.blockade(1, &w.scene(1));
+    assert_eq!(blockade(&w), None);
+    w.players[1].opinions.insert(4, (-90.0, w.tick));
+    let ban = blockade(&w);
+    assert_eq!(ban, Some(Order::Embargo { player: 1, on: 4, stop: true }));
+    w.apply(ban.unwrap());
+    assert_eq!(blockade(&w), None, "once is enough");
+    w.players[1].opinions.clear();
+    assert_eq!(blockade(&w), Some(Order::Embargo { player: 1, on: 4, stop: false }), "feelings fade");
+}
+
+#[test]
+fn only_impossible_nations_call_off_hopeless_attacks() {
+    for (skill, stops) in [(Difficulty::Hard, false), (Difficulty::Impossible, true)] {
+        let mut w = humans();
+        fill(&mut w, 1, 10..60, 10..118);
+        fill(&mut w, 2, 60..100, 10..118);
+        w.players[1].skill = skill;
+        (w.players[1].troops, w.players[2].troops) = (20_000, 90_000);
+        w.attack(1, 2, 15_000);
+        let scene = w.scene(1);
+        let mut orders = Vec::new();
+        w.wage(1, &scene, &mut orders);
+        assert_eq!(orders.contains(&Order::Retreat { player: 1, target: 2 }), stops, "{skill:?}");
+    }
 }
 
 #[test]

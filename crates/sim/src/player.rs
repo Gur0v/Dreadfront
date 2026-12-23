@@ -64,9 +64,11 @@ pub struct Player {
     pub(crate) opinions: BTreeMap<u32, (f64, u32)>,
     /// The coordinates of the player's tiles, summed.
     pub(crate) sum: (u64, u64),
-    /// The map rows and columns the player has ever held land in.
+    /// The map rows the player has ever held land in,
     pub(crate) rows: Option<(u32, u32)>,
-    pub(crate) columns: Option<(u32, u32)>,
+    /// and the first and last column in each row of the map. Land far apart leaves gaps that
+    /// searches can skip.
+    pub(crate) spans: Vec<(u32, u32)>,
 }
 
 impl Player {

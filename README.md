@@ -13,8 +13,8 @@ You start as a dot among 70 nations and 400 tribes. Take land, build cities and 
 when it pays. Own 80% of the land and you win.
 
 - **One click attacks.** Click any land and your army goes there, by boat if it's across the sea.
-- **Nations with a plan.** On Hard they pick useful allies, land from the sea and fire enough nukes to get past your SAMs.
-  On Impossible they decide every second, gang up on the leader and stab weak friends in the back.
+- **Nations with a plan.** On Hard they pick useful allies, raid your trade and fire enough nukes to get past your SAMs.
+  On Impossible they decide twice a second, cut off your trade and stab weak friends in the back.
 - **Everything on one map.** Trade ships, trains, warships, missile silos and MIRVs, on a new map each match.
 - **Fast.** A native program, written in Rust down to the shaders.
 

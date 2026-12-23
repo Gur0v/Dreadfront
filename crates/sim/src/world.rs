@@ -185,7 +185,7 @@ impl World {
         let max = land + 250_000.0 * p.finished[Kind::City as usize] as f64;
         (max * match p.role {
             Role::Human => 1.0,
-            Role::Nation => self.difficulty.pick([0.5, 0.75, 1.0, 1.0]),
+            Role::Nation => self.difficulty.pick([0.5, 0.75, 0.85, 1.0]),
             Role::Tribe => 1.0 / 3.0,
         }) as u64
     }
@@ -198,7 +198,7 @@ impl World {
         let rate = rate
             * match p.role {
                 Role::Human => 1.0,
-                Role::Nation => self.difficulty.pick([0.9, 0.95, 1.0, 1.0]),
+                Role::Nation => self.difficulty.pick([0.9, 0.95, 0.97, 1.0]),
                 Role::Tribe => 0.5,
             };
         (troops + rate).min(max) as u64
@@ -294,7 +294,7 @@ impl World {
         self.take(at, player);
         let troops = match self.players[player as usize].role {
             Role::Human => 25_000,
-            Role::Nation => self.difficulty.pick([12_500, 18_750, 25_000, 25_000]),
+            Role::Nation => self.difficulty.pick([12_500, 18_750, 22_000, 25_000]),
             Role::Tribe => 10_000,
         };
         let p = &mut self.players[player as usize];

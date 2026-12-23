@@ -85,10 +85,11 @@ impl World {
         let last = self.tiles.len() - w - LANES;
         let p = &self.players[player as usize];
         let (top, bottom) = p.rows.map_or((1, 0), |r| (r.0.max(1) as usize, r.1 as usize));
-        let (left, right) = p.columns.map_or((0, 0), |c| (c.0 as usize, c.1 as usize));
         (top..=bottom).flat_map(move |y| {
-            let end = (y * w + right + 1).min(last);
-            (y * w + left..end).step_by(LANES).flat_map(move |at| {
+            let (left, right) = p.spans[y];
+            // Rows without any land have the first column after the last.
+            let end = if left > right { 0 } else { (y * w + right as usize + 1).min(last) };
+            (y * w + left as usize..end).step_by(LANES).flat_map(move |at| {
                 let mine = |from| owned(&self.tiles, from, player);
                 let mut edge = mine(at);
                 if edge != 0 {
@@ -142,7 +143,10 @@ impl World {
             p.moved = true;
             p.sum = (p.sum.0 + x as u64, p.sum.1 + y as u64);
             let grown = |span: Option<(u32, u32)>, v: u32| span.map_or((v, v), |(a, b)| (a.min(v), b.max(v)));
-            (p.rows, p.columns) = (Some(grown(p.rows, y)), Some(grown(p.columns, x)));
+            p.rows = Some(grown(p.rows, y));
+            p.spans.resize(self.height as usize, (u32::MAX >> 1, 0));
+            let span = &mut p.spans[y as usize];
+            *span = (span.0.min(x), span.1.max(x));
         }
         if loser != tile::NOBODY {
             let p = &mut self.players[loser as usize];

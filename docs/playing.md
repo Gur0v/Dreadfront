@@ -80,8 +80,11 @@ for your allies.
 |---|---|
 | Easy | Follow simple habits |
 | Medium | Weigh which war is worth it, and plan their buildings |
-| Hard | Also choose allies that help them, land from the sea, and time their nukes |
-| Impossible | Decide every second, gang up on the leader and on whoever is busy fighting, and betray weak allies |
+| Hard | Also choose allies that help them, land from the sea, raid trade routes, stop trade with those they hate, and fire barrages to break SAMs |
+| Impossible | Decide twice a second, call off lost wars, strike whoever is busy fighting, starve strong neighbors of trade, and betray weak allies |
 
-Nations on Easy and Medium also raise smaller armies than you. On Hard and Impossible they play by your numbers.
+Below Impossible, nations also have room for smaller armies than you: half on Easy, 75% on Medium and 85% on Hard. They
+start smaller and grow a little slower, too, and on Easy and Medium they sometimes spare you. On Impossible they play by
+your numbers, with no other help, and pick their wars with you like with any nation.
+
 Tribes are weak on every difficulty.
