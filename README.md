@@ -41,14 +41,41 @@ You need `rustup` (it fetches stable Rust, and a pinned nightly just for the sha
 The first build is slow because it also builds the shader compiler. When you update rust-gpu, update the nightly in
 `crates/shaders/rust-toolchain.toml` with it: each release works with exactly one.
 
-| Crate | What it is |
-|---|---|
-| `tile` | How one map tile is packed into a `u32`, shared by the CPU and the GPU |
-| `sim` | The deterministic game rules, nations and tribes |
-| `shaders` | GPU code, compiled from Rust with rust-gpu by `shaders/builder`, on its own toolchain |
-| `game` | The window, input and renderer (winit + wgpu), and the HUD (Vello) |
+## Working on it
 
-Tests: `cargo test --workspace`. Commits follow [Conventional Commits](https://www.conventionalcommits.org).
+| Where | What it is |
+|---|---|
+| `crates/tile` | How one map tile is packed into a `u32`, shared by the CPU and the GPU |
+| `crates/sim` | The deterministic game rules, with a file for each topic |
+| `crates/sim/src/ai` | Nations and tribes: `simple` for tribes and Easy, `planner` for the harder nations |
+| `crates/shaders` | GPU code, compiled from Rust with rust-gpu by `shaders/builder`, on its own toolchain |
+| `crates/game/src/game` | A match as one person plays it: camera, input, tools and event log |
+| `crates/game/src/ui` | Everything drawn over the map (Vello): panels, round menu, ships and names |
+| `crates/game/src` | The window (winit), and drawing the map (wgpu) |
+
+`./check.sh` runs everything that has to pass: formatting, spelling, dependencies, lints and tests. GitHub runs it on
+every push. It needs two tools:
+
+```bash
+cargo install --locked cargo-deny typos-cli
+```
+
+The same orders must give the same match on every machine, so the lints ban clocks and inexact float functions in
+`sim`. Two examples measure it:
+
+```bash
+cargo run --release -p sim --example bench 12 1 3
+```
+
+plays 12 minutes on map 1 with Impossible nations (0 to 3), and prints how long ticks take and a checksum of the match.
+
+```bash
+cargo run --release -p sim --example arena impossible hard
+```
+
+plays two difficulties against each other.
+
+Commits follow [Conventional Commits](https://www.conventionalcommits.org).
 
 ## License
 

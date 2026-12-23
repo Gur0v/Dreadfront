@@ -1,0 +1,6 @@
+[files]
+extend-exclude = ["assets/", "LICENSE.md"]
+
+[default.extend-words]
+# As in "1024ths".
+ths = "ths"
