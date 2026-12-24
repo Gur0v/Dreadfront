@@ -66,6 +66,21 @@ pub struct Warship {
     loaded: u32,
     /// No retreat until this tick, after an order.
     ordered: u32,
+    /// On the way to a new post, which comes before helping others.
+    sent: bool,
+}
+
+/// What a warship does about its prey.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Chase {
+    /// Shoots at a boat in sight.
+    Sink,
+    /// Shoots at a warship in sight.
+    Fight,
+    /// Sails to a fight of the fleet, or to a boat that nobody else can stop.
+    Help,
+    /// Catches a trade ship.
+    Seize,
 }
 
 impl Warship {
@@ -400,6 +415,7 @@ impl World {
             path: Vec::new(),
             loaded: self.tick,
             ordered: 0,
+            sent: true,
         });
     }
 
@@ -409,7 +425,7 @@ impl World {
         }
         let ordered = self.tick + 5 * TICKS_PER_SECOND;
         if let Some(s) = self.warships.iter_mut().find(|s| s.id == ship && s.player == player) {
-            (s.post, s.ordered, s.docking) = (at, ordered, false);
+            (s.post, s.ordered, s.docking, s.sent) = (at, ordered, false, true);
             s.path.clear();
         }
     }
@@ -427,34 +443,133 @@ impl World {
         self.ship(id).map(|s| s.0)
     }
 
-    /// The best target in sight: boats, then warships, then boats that a shell is about to sink,
-    /// then trade ships, the nearest first.
-    /// Leaves trade ships to whichever ship of the fleet is nearest of those after them.
-    fn prey(&self, ship: &Warship) -> Option<(u32, u32)> {
+    fn within(&self, a: u32, b: u32, reach: u32) -> bool {
+        self.distance(a, b) <= reach * reach
+    }
+
+    /// When a shell fired from `from` now would hit.
+    fn impact(&self, from: u32, at: u32) -> u32 {
+        self.distance(from, at).isqrt() / SHELL_SPEED + 1
+    }
+
+    /// Where a warship in a chase first gets within `reach` of something, and in how many ticks.
+    /// `way` is where that is now and on each tick after. `None` if it arrives before.
+    fn meet(&self, ship: &Warship, way: impl Iterator<Item = u32>, reach: u32) -> Option<(u32, u32)> {
+        let speed = 2 * self.rules[ship.kind].speed as u32;
+        (0..).zip(way).find(|&(ticks, at)| self.within(ship.at, at, reach + speed * ticks))
+    }
+
+    pub(crate) fn meet_trader(&self, ship: &Warship, trader: &TradeShip) -> Option<(u32, u32)> {
+        self.meet(ship, trader.path[trader.step..].iter().copied(), CAPTURE_RANGE)
+    }
+
+    /// Without the beach at the end, which no warship can reach.
+    fn meet_boat(&self, ship: &Warship, boat: &Boat) -> Option<(u32, u32)> {
+        self.meet(ship, boat.path[1..].iter().rev().copied(), self.rules[ship.kind].sight)
+    }
+
+    /// Whether a fight at `at` is near enough to the ship's post to join.
+    fn watches(&self, ship: &Warship, at: u32) -> bool {
+        let rules = &self.rules[ship.kind];
+        !ship.docking && !ship.sent && self.within(ship.post, at, rules.sight + rules.patrol)
+    }
+
+    fn firepower(&self, ship: &Warship) -> f64 {
+        let rules = &self.rules[ship.kind];
+        rules.damage * (1.0 + 0.2 * ship.stripes as f64) / rules.reload_seconds
+    }
+
+    /// Whether the fleet around `foe` would beat the ship and everyone who'd come to help it.
+    /// Ships that guard the same water agree on this, so they attack and fall back together.
+    fn outgunned(&self, ship: &Warship, foe: u32) -> bool {
+        let Some(foe) = self.warships.iter().find(|s| s.id == foe) else { return false };
+        let side = |a: u32, b: u32| a == b || self.allied(a, b);
+        let sees = |s: &Warship| self.within(s.at, foe.at, self.rules[s.kind].sight);
+        // Twice the ships take twice the hits and deal twice the damage.
+        let strength = |ships: &mut dyn Iterator<Item = &Warship>| {
+            let (health, power) =
+                ships.fold((0.0, 0.0), |sum, s| (sum.0 + s.health, sum.1 + self.firepower(s)));
+            health * power
+        };
+        let friends = self.warships.iter().filter(|s| side(s.player, ship.player));
+        let friends = friends.filter(|s| sees(s) || self.watches(s, foe.at));
+        let foes = self.warships.iter().filter(|s| side(s.player, foe.player) && sees(s));
+        strength(&mut { foes }) > strength(&mut friends.chain([ship]))
+    }
+
+    /// The ship's best target: boats it can sink before they land, then warships, then whoever
+    /// the fleet needs help with, then trade ships. The last two are where to sail, not shoot.
+    fn prey(&self, ship: &Warship) -> Option<(Chase, u32, u32)> {
         let foe = |p: u32| p != ship.player && !self.allied(p, ship.player);
         let rules = &self.rules[ship.kind];
-        let sight = |at: u32, rank: u32, id: u32| {
-            let far = self.distance(ship.at, at);
-            (far <= rules.sight * rules.sight).then_some((rank, far, id))
+        let sees = |at: u32| self.within(ship.at, at, rules.sight);
+        let fleet = || self.warships.iter().filter(|s| s.player == ship.player && !s.docking);
+
+        // One shell sinks a boat. First the ones that are after the player's land, then whichever
+        // lands first.
+        let invades = |b: &Boat| !b.home && self.owner(b.path[0]) == ship.player;
+        let boats = || {
+            let missed = |b: &&Boat| self.shells.iter().all(|s| s.ship != b.id);
+            self.boats.iter().filter(|b| foe(b.player)).filter(missed)
         };
-        let boats = self.boats.iter().filter(|b| foe(b.player)).filter_map(|b| {
-            let doomed = self.shells.iter().any(|s| s.ship == b.id);
-            sight(b.at(), if doomed { 2 } else { 0 }, b.id)
+        let wait = ship.loaded.saturating_sub(self.tick);
+        let in_time = |b: &&Boat| wait + self.impact(ship.at, b.at()) < b.path.len() as u32 - 1;
+        let boat = boats().filter(|b| sees(b.at())).filter(in_time);
+        if let Some(b) = boat.min_by_key(|b| (!invades(b), b.path.len(), b.id)) {
+            return Some((Chase::Sink, b.id, b.at()));
+        }
+
+        // The whole fleet shoots at whoever it can take out of the fight soonest, but not at those
+        // that shells on their way will sink.
+        let foes = || self.warships.iter().filter(|s| foe(s.player));
+        let left = |s: &Warship| {
+            let coming = self.shells.iter().filter(|shell| shell.ship == s.id).map(|shell| shell.damage);
+            s.health - coming.sum::<f64>()
+        };
+        let seen = foes().filter(|s| sees(s.at)).map(|s| (left(s), s)).filter(|s| s.0 > 0.0);
+        let weakest = seen.map(|(left, s)| (left / self.firepower(s), s));
+        if let Some((_, s)) = weakest.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.id.cmp(&b.1.id))) {
+            return Some((Chase::Fight, s.id, s.at));
+        }
+        if ship.docking {
+            return None;
+        }
+
+        // Whoever of the fleet gets there first goes after a boat or a trade ship.
+        let taken = |id: u32, ticks: u32, meet: &dyn Fn(&Warship) -> Option<(u32, u32)>| {
+            let mut after = fleet().filter(|s| s.prey == Some(id));
+            after.any(|s| meet(s).is_some_and(|m| (m.0, s.id) < (ticks, ship.id)))
+        };
+        if !ship.sent {
+            let boats = boats().filter(|b| invades(b) && !sees(b.at()));
+            let boats =
+                boats.filter(|b| !fleet().any(|s| self.within(s.at, b.at(), self.rules[s.kind].sight)));
+            let boats = boats.filter_map(|b| {
+                let (ticks, at) = self.meet_boat(ship, b).filter(|m| self.watches(ship, m.1))?;
+                (!taken(b.id, ticks, &|s| self.meet_boat(s, b))).then_some((ticks, b.id, at))
+            });
+            if let Some((_, id, at)) = boats.min() {
+                return Some((Chase::Help, id, at));
+            }
+            let fought = foes().filter(|s| self.watches(ship, s.at)).filter(|s| {
+                fleet().any(|f| f.prey == Some(s.id) && self.within(f.at, s.at, self.rules[f.kind].sight))
+            });
+            let nearest = fought.min_by_key(|s| (self.distance(ship.at, s.at), s.id));
+            if let Some(s) = nearest.filter(|s| !self.outgunned(ship, s.id)) {
+                return Some((Chase::Help, s.id, s.at));
+            }
+        }
+
+        if !rules.captures || !self.has(ship.player, |b| b.harbor) {
+            return None;
+        }
+        let trade = self.trade.iter().filter(|t| foe(t.player) && foe(self.owner(t.to)));
+        let trade = trade.filter(|t| sees(t.at()) && self.within(ship.post, t.at(), 100) && t.sailed > 20);
+        let trade = trade.filter_map(|t| {
+            let (ticks, at) = self.meet_trader(ship, t)?;
+            (!taken(t.id, ticks, &|s| self.meet_trader(s, t))).then_some((ticks, t.id, at))
         });
-        let warships = self.warships.iter().filter(|s| foe(s.player)).filter_map(|s| sight(s.at, 1, s.id));
-        let taken = |id: u32, at: u32| {
-            let far = (self.distance(ship.at, at), ship.id);
-            let fleet = self.warships.iter().filter(|s| s.player == ship.player && !s.docking);
-            fleet.filter(|s| s.prey == Some(id)).any(|s| (self.distance(s.at, at), s.id) < far)
-        };
-        let captures = rules.captures && self.has(ship.player, |b| b.harbor);
-        let trade = self
-            .trade
-            .iter()
-            .filter(|t| captures && foe(t.player) && foe(self.owner(t.to)))
-            .filter(|t| self.distance(ship.post, t.at()) <= 100 * 100 && t.sailed > 20)
-            .filter_map(|t| sight(t.at(), 3, t.id).filter(|_| !taken(t.id, t.at())));
-        boats.chain(warships).chain(trade).min().map(|(rank, _, id)| (rank, id))
+        trade.min().map(|(_, id, at)| (Chase::Seize, id, at))
     }
 
     pub(crate) fn move_warships(&mut self) {
@@ -489,42 +604,63 @@ impl World {
             ship.docking = true;
             ship.path.clear();
         }
-        let prey = self.prey(ship);
-        ship.prey = prey.map(|p| p.1);
-        if let Some((rank, id)) = prey {
-            let at = self.ship(id).expect("just seen").1;
-            if rank < 2 && self.tick >= ship.loaded {
-                let lands = self.tick + self.distance(ship.at, at).isqrt() / SHELL_SPEED + 1;
-                let power = damage * (1.0 + 0.125 * self.roll(ship.id, 50, 5) as f64);
-                self.shells.push(Shell {
-                    from: ship.at,
-                    to: at,
-                    fired: self.tick,
-                    lands,
-                    ship: id,
-                    player: ship.player,
-                    by: ship.id,
-                    damage: power * (1.0 + 0.2 * ship.stripes as f64),
-                });
-                ship.loaded = self.tick + reload;
-            } else if rank == 3 && !ship.docking {
-                if self.distance(ship.at, at) <= CAPTURE_RANGE * CAPTURE_RANGE {
+        ship.sent &= !ship.docking && !self.within(ship.at, ship.post, rules.patrol);
+        let (sight, prey) = (rules.sight, self.prey(ship));
+        // It stays after whoever its shell is still flying at.
+        let fired = || self.shells.iter().find(|s| s.by == ship.id && self.ship(s.ship).is_some());
+        let id = prey.map(|p| p.1).or_else(|| fired().map(|s| s.ship));
+        if ship.prey != id {
+            ship.prey = id;
+            ship.path.clear();
+        }
+        if let Some((Chase::Sink | Chase::Fight, id, at)) = prey
+            && self.tick >= ship.loaded
+        {
+            let power = damage * (1.0 + 0.125 * self.roll(ship.id, 50, 5) as f64);
+            self.shells.push(Shell {
+                from: ship.at,
+                to: at,
+                fired: self.tick,
+                lands: self.tick + self.impact(ship.at, at),
+                ship: id,
+                player: ship.player,
+                by: ship.id,
+                damage: power * (1.0 + 0.2 * ship.stripes as f64),
+            });
+            ship.loaded = self.tick + reload;
+        }
+        let harbor = |w: &Self| port.filter(|&p| !w.within(p, ship.at, 5)).and_then(|p| w.dock(p));
+        // Where the prey makes it go, if it does.
+        let chase = match prey {
+            Some((Chase::Help, _, at)) => Some((Some(at), 2 * speed)),
+            Some((Chase::Seize, id, at)) => {
+                let trader = self.ship(id).expect("just seen").1;
+                if self.within(ship.at, trader, CAPTURE_RANGE) {
                     self.capture(ship, id);
                     return;
                 }
-                if self.tick.is_multiple_of(5) || ship.path.is_empty() {
-                    ship.path = self.heading(ship.at, at);
-                }
-                ship.follow(2 * speed);
-                return;
+                Some((Some(at), 2 * speed))
             }
+            Some((Chase::Fight, id, at)) if !ship.docking && !ship.sent => {
+                if port.is_some() && self.tick >= ship.ordered && self.outgunned(ship, id) {
+                    Some((harbor(self), speed))
+                } else {
+                    // Close enough that it can't slip away.
+                    let far = self.watches(ship, at) && !self.within(ship.at, at, sight / 2);
+                    far.then_some((Some(at), speed))
+                }
+            }
+            _ => None,
+        };
+        if let Some((goal, speed)) = chase {
+            if self.tick.is_multiple_of(5) || ship.path.is_empty() {
+                ship.path = goal.map_or_else(Vec::new, |goal| self.heading(ship.at, goal));
+            }
+            ship.follow(speed);
+            return;
         }
         if ship.path.is_empty() {
-            let goal = if ship.docking {
-                port.filter(|&p| self.distance(p, ship.at) > 5 * 5).and_then(|p| self.dock(p))
-            } else {
-                self.patrol_point(ship)
-            };
+            let goal = if ship.docking { harbor(self) } else { self.patrol_point(ship) };
             if let Some(goal) = goal {
                 ship.path = self.heading(ship.at, goal);
             }

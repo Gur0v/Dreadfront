@@ -113,6 +113,86 @@ fn warships_split_up_to_chase_trade_ships() {
     assert_eq!(prey(&w)[0], Some(900), "it takes over when the first goes for repairs");
 }
 
+/// Warships that have arrived at their posts, which is where they are.
+fn station(w: &mut World, player: u32, spots: &[(u32, u32)]) {
+    for &(x, y) in spots {
+        w.buy_warship(player, Ship::WARSHIP, at(x, y));
+        w.warships.last_mut().unwrap().at = at(x, y);
+    }
+}
+
+#[test]
+fn a_fleet_shoots_at_the_weakest_and_wastes_no_shells() {
+    let mut w = cold_war();
+    station(&mut w, 1, &[(110, 40), (110, 60), (110, 80)]);
+    station(&mut w, 2, &[(112, 60), (140, 60)]);
+    w.warships[4].health = 300.0;
+    w.tick += 1;
+    w.move_warships();
+    let (near, weak) = (w.warships[3].id, w.warships[4].id);
+    let shots = |ship| w.shells.iter().filter(|s| s.player == 1 && s.ship == ship).count();
+    // A shell does 200 to 300.
+    assert!((1..=2).contains(&shots(weak)), "no more than it takes");
+    assert_eq!(shots(weak) + shots(near), 3, "the others shoot at the next one");
+}
+
+#[test]
+fn warships_help_each_other_unless_they_would_lose() {
+    let help = |foes: &[(u32, u32)]| {
+        let mut w = cold_war();
+        // The second is too far off to see the fight, but guards the same water.
+        station(&mut w, 1, &[(125, 20), (60, 122)]);
+        station(&mut w, 2, foes);
+        for _ in 0..2 {
+            w.tick += 1;
+            w.move_warships();
+        }
+        let prey = w.warships[1].prey;
+        w.warships[2..].iter().any(|s| Some(s.id) == prey)
+    };
+    assert!(help(&[(145, 5)]), "two against one");
+    assert!(!help(&[(145, 5), (143, 5), (141, 5), (139, 5)]), "two against four");
+}
+
+#[test]
+fn a_new_order_comes_before_a_fight() {
+    let mut w = cold_war();
+    station(&mut w, 1, &[(125, 20)]);
+    station(&mut w, 2, &[(125, 5)]);
+    w.order_warship(1, w.warships[0].id, at(125, 122));
+    for _ in 0..40 {
+        w.tick += 1;
+        w.warships.iter_mut().for_each(|s| s.health = 1000.0);
+        w.move_warships();
+    }
+    assert!(w.warships[0].at / W >= 55, "it sails on");
+    assert!(w.warships[0].prey.is_some(), "and shoots on the way");
+}
+
+#[test]
+fn warships_cut_trade_ships_off() {
+    let mut w = cold_war();
+    station(&mut w, 1, &[(125, 60)]);
+    // It passes by from north to south, faster to meet than to follow.
+    let path: Vec<u32> = (5..120).map(|y| at(140, y)).collect();
+    let trader = |step| TradeShip {
+        id: 900,
+        player: 2,
+        to: at(130, 5),
+        path: path.clone().into(),
+        step,
+        sailed: 30,
+        captured: false,
+    };
+    w.trade = vec![trader(0)];
+    let (_, catch) = w.meet_trader(&w.warships[0], &w.trade[0]).expect("it gets there in time");
+    assert!(catch / W > 5, "ahead of the trade ship");
+    w.trade = vec![trader(path.len() - 1)];
+    w.tick += 1;
+    w.move_warships();
+    assert_eq!(w.warships[0].prey, None, "it's in port before anyone gets there");
+}
+
 #[test]
 fn a_damaged_warship_patrols_on_once_its_last_port_is_gone() {
     let mut w = cold_war();

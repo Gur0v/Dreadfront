@@ -105,6 +105,10 @@ and click the sea to buy one. To move a warship, click it and then the sea.
 A white ring marks the ones you picked. A red ring marks a warship that's after a boat or another warship, if either
 side is you.
 
+Your warships work as a team. They all shoot at the ship they can sink soonest, sail to each other's fights and to boats
+headed for your land, and fall back to a port when the other fleet is stronger. They only do this near where you posted
+them, and a new order comes first: they shoot on the way, but don't turn around.
+
 Warships can earn up to three chevrons. Sinking a warship is worth one, and so are ten boats or 25 captured trade ships.
 Each chevron adds 20% health and damage.
 
