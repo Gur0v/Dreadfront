@@ -52,8 +52,9 @@ the right-click menu. [How to play](docs/playing.md) has all the keys and rules.
 
 ## Docs
 
-- [How to play](docs/playing.md): controls, buildings, nukes, alliances and difficulties
-- [Modding](docs/modding.md): changing the rules and adding buildings, ships, nukes and more
+- [How to play](docs/playing.md): first steps, controls and rules
+- [Modding](docs/modding.md): installing mods and making your own, with a [reference](docs/modding-reference.md) of every
+  setting
 - [Development](docs/development.md): building, checks, tests and measuring the AI
 - [Architecture](docs/architecture.md): how the code is laid out and why
 

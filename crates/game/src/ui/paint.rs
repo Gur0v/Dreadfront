@@ -420,7 +420,7 @@ impl Painter {
     pub fn tag(&mut self, text: &str, size: f64, at: impl Into<Point>, color: Color, s: f64) {
         let (at, wide) = (at.into(), self.width(text, size) + 12.0 * s);
         let area = Rect::from_center_size(at, (wide, size + 8.0 * s));
-        self.fill(PANEL.with_alpha(0.92), &RoundedRect::from_rect(area, crate::ui::hud::RADIUS * s));
+        self.fill(PANEL, &RoundedRect::from_rect(area, crate::ui::hud::RADIUS * s));
         self.strong(text, size, at, CENTER, color);
     }
 

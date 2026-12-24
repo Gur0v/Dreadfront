@@ -55,11 +55,11 @@ impl Game {
                 let label = self.labels.get(loser as usize).copied().unwrap_or_default();
                 let text = format!("You conquered {} and took {} gold", name(loser), short(gold));
                 self.write(INK, text);
-                let text = format!("+ {}", short(gold));
+                let text = format!("+{}", short(gold));
                 self.floats.push(Float { at: label.at, text, born: self.now, battle: true });
             }
             Event::Income { player: ME, at, gold } => {
-                let (at, text) = (self.middle_of(at), format!("+ {}", short(gold)));
+                let (at, text) = (self.middle_of(at), format!("+{}", short(gold)));
                 self.floats.push(Float { at, text, born: self.now, battle: false });
             }
             Event::Launched { by, weapon, at } if self.world.owner(at) == ME && by != ME => {

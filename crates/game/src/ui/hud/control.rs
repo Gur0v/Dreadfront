@@ -13,8 +13,8 @@ use crate::ui::paint::{
 
 use super::{GAP, Hud, KNOB, RADIUS, WIDTH};
 
-/// Buttons in a row.
-const ROW: usize = 10;
+/// Buttons that have a number key: those of the base game.
+const KEYS: usize = 10;
 
 impl Hud<'_> {
     /// Troops at home, then those away, in a bar. Ours ends in the teeth of a front line.
@@ -43,16 +43,26 @@ impl Hud<'_> {
         }
     }
 
+    /// How many buttons the window has room for.
+    fn room(&self) -> usize {
+        ((self.w - 4.0 * GAP + 4.0) / 48.0) as usize
+    }
+
+    /// The width of the bottom panel, which grows with what mods add.
+    pub(super) fn width(&self) -> f64 {
+        let buttons = KEYS + Tool::added(&self.game.world.rules).len();
+        WIDTH + 48.0 * (buttons.min(self.room()) - KEYS) as f64
+    }
+
     /// The troop bar, the attack slider and the build buttons. Returns the top edge, and the
     /// button under the mouse with its place and middle.
     pub(super) fn control(&mut self) -> (f64, Option<(Tool, usize, f64)>) {
         let (game, me) = (self.game, self.game.me());
         let added = Tool::added(&game.world.rules);
-        // What mods add gets a second row.
-        let tall = if added.is_empty() { 132.0 } else { 188.0 };
-        let (left, y) = ((self.w - WIDTH) / 2.0, self.h - tall - GAP);
-        self.panel(left, y, WIDTH, tall);
-        let (x, right) = (left + GAP, left + WIDTH - GAP);
+        let width = self.width();
+        let (left, y) = ((self.w - width) / 2.0, self.h - 132.0 - GAP);
+        self.panel(left, y, width, 132.0);
+        let (x, right) = (left + GAP, left + width - GAP);
         let (max, id) = (game.world.max_troops(ME), ME as usize);
 
         let row = y + GAP;
@@ -93,22 +103,21 @@ impl Hud<'_> {
         self.p.hits.push((self.rect(grip.0, grip.1, grip.2, grip.3), Action::Slide));
 
         let mut hovered = None;
-        let mut shown: Vec<(usize, Tool)> = Tool::ALL.into_iter().enumerate().collect();
-        if added.len() <= ROW {
-            shown.extend(added.into_iter().enumerate().map(|(i, tool)| (ROW + i, tool)));
+        let mut shown = Tool::ALL.to_vec();
+        let room = self.room() - KEYS;
+        if added.len() <= room {
+            shown.extend(added);
         } else {
-            // The last button turns the page.
-            let pages: Vec<_> = added.chunks(ROW - 1).collect();
-            let page = pages[game.shelf % pages.len()];
-            shown.extend(page.iter().enumerate().map(|(i, &tool)| (ROW + i, tool)));
-            let (bx, by) = (x + 48.0 * (ROW - 1) as f64, y + 128.0);
+            // The last button shows the next ones.
+            let pages: Vec<_> = added.chunks(room - 1).collect();
+            shown.extend(pages[game.shelf % pages.len()]);
+            let (bx, by) = (right - 44.0, y + 72.0);
             self.block(bx, by, 44.0, 52.0, RAISED);
             self.press((bx, by, 44.0, 52.0), INK, Action::MoreTools);
             self.icon(Icon::Play, bx + 22.0, by + 26.0, 7.0, SOFT);
         }
-        for (i, tool) in shown {
-            let (bx, by) = (x + 48.0 * (i % ROW) as f64, y + 72.0 + 56.0 * (i / ROW) as f64);
-            let (size, tall) = (44.0, 52.0);
+        for (i, tool) in shown.into_iter().enumerate() {
+            let (bx, by, size, tall) = (x + 48.0 * i as f64, y + 72.0, 44.0, 52.0);
             let locked = tool.needs(&game.world).is_some();
             let wait = match tool {
                 Tool::Act(action) => game.world.action_cooldown(ME, action).div_ceil(TICKS_PER_SECOND),
@@ -130,7 +139,7 @@ impl Hud<'_> {
             }
             let (ink, quiet) = if picked { (PANEL, PANEL) } else { (INK.with_alpha(fade), MUTED) };
             self.icon(tool.words(&game.world.rules).2, bx + 22.0, by + 26.0, 10.0, ink);
-            if i < ROW {
+            if i < KEYS {
                 self.text(&((i + 1) % 10).to_string(), 11.0, bx + 5.0, by + 9.0, LEFT, quiet);
             }
             let owned = match tool {
@@ -175,7 +184,7 @@ impl Hud<'_> {
         self.panel(x, top, wide, 80.0);
         self.strong(title, 14.0, x + 12.0, top + 18.0, LEFT, INK);
         // The key to press, as a keycap.
-        if key < ROW {
+        if key < KEYS {
             self.block(x + 20.0 + name, top + 8.0, 20.0, 20.0, RAISED);
             self.frame(x + 20.0 + name, top + 8.0, 20.0, 20.0, INK.with_alpha(0.16));
             self.text(&((key + 1) % 10).to_string(), 12.0, x + 30.0 + name, top + 18.0, CENTER, SOFT);
@@ -235,12 +244,7 @@ impl Hud<'_> {
         }
         // Whoever attacks you comes first.
         rows.sort_by_key(|r| r.color != HOSTILE);
-        let most = match self.h {
-            // A second row of buttons leaves less room below the leaderboard.
-            _ if bottom < 400.0 => 2,
-            h if h < 700.0 => 4,
-            _ => 8,
-        };
+        let most = if self.h < 700.0 { 4 } else { 8 };
         if rows.len() > most {
             let text = format!("and {} more", rows.len() - most + 1);
             rows.truncate(most - 1);
@@ -249,9 +253,10 @@ impl Hud<'_> {
         }
         let shown = rows.len();
         let top = bottom - if shown > 0 { GAP + 32.0 * shown.div_ceil(2) as f64 - 4.0 } else { 0.0 };
-        let left = (self.w - WIDTH) / 2.0;
+        let width = self.width();
+        let left = (self.w - width) / 2.0;
         for (i, row) in rows.into_iter().enumerate() {
-            let wide = (WIDTH - 4.0) / 2.0;
+            let wide = (width - 4.0) / 2.0;
             let x = left + (i % 2) as f64 * (wide + 4.0);
             // From the bottom up, so that a new one doesn't move the others.
             let y = bottom - GAP - 32.0 * (i / 2) as f64 - 28.0;

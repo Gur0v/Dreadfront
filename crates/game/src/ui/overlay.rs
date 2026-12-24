@@ -4,7 +4,7 @@ use std::f64::consts::{PI, TAU};
 
 use sim::{Kind, Role, World, arc};
 use spirv_std::glam::Vec2;
-use vello::kurbo::{BezPath, Circle, Point, Rect, Shape};
+use vello::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape};
 use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
@@ -179,9 +179,7 @@ impl Map<'_> {
                 Tool::Warship(ship.kind).words(&self.world.rules).2,
                 look::color(self.world, ship.player),
             );
-            // Other people's fights are only noise.
-            let ours = |prey| ship.player == ME || self.world.ship_owner(prey) == Some(ME);
-            if picked || ship.prey.is_some_and(ours) {
+            if picked || self.game.in_my_fight(ship) {
                 let ring = Circle::new(at, (7.0 * self.zoom).max(12.0 * self.s));
                 let color = if picked { WHITE } else { HOSTILE };
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, self.game.now * 15.0, color, &ring);
@@ -195,23 +193,39 @@ impl Map<'_> {
                 };
                 self.meter((at.x, at.y - 6.0 * self.zoom), 11.0, health, color);
             }
+            // Its rank, in chevrons under the hull.
             for i in 0..ship.stripes {
-                let x = at.x + (i as f64 - 1.0) * 2.5 * self.zoom;
-                self.p.disc(WHITE, (x, at.y + 6.0 * self.zoom), self.zoom);
+                let x = at.x + (i as f64 - (ship.stripes - 1) as f64 / 2.0) * 3.0 * self.zoom;
+                let (y, wide, high) = (at.y + 6.5 * self.zoom, 1.1 * self.zoom, 0.9 * self.zoom);
+                let mut chevron = BezPath::new();
+                chevron.move_to((x - wide, y + high));
+                chevron.line_to((x, y));
+                chevron.line_to((x + wide, y + high));
+                self.p.stroke(1.4 * self.zoom, BLACK, &chevron);
+                self.p.stroke(0.7 * self.zoom, WHITE, &chevron);
             }
         }
         for shell in &self.world.shells {
             let flown = (self.world.tick - shell.fired) as f64 + self.game.partial();
             let t = (flown / (shell.lands - shell.fired) as f64).min(1.0);
             let (from, to) = (self.at(shell.from), self.game.pixel_of(self.game.glide(shell.ship, shell.to)));
-            let (way, size) = (to - from, (0.5 * self.zoom).max(self.s));
-            // A streak behind it, from the gun until it lands.
-            let tail = (t - 8.0 * size / way.hypot().max(1.0)).max(0.0);
-            let streak = vello::kurbo::Line::new(from + way * tail, from + way * t);
-            self.p.stroke(size, WHITE.with_alpha(0.45), &streak);
-            self.p.disc(BLACK, from + way * t, 1.6 * size);
-            self.p.disc(WHITE, from + way * t, size);
+            self.bullet(from.lerp(to, t), (to - from).atan2());
         }
+    }
+
+    /// A flat back and a pointed nose, turned the way it flies.
+    fn bullet(&mut self, at: Point, turn: f64) {
+        let size = (0.6 * self.zoom).max(1.2 * self.s);
+        let mut path = BezPath::new();
+        path.move_to((-1.8, -0.7));
+        path.line_to((0.3, -0.7));
+        path.quad_to((1.4, -0.6), (2.0, 0.0));
+        path.quad_to((1.4, 0.6), (0.3, 0.7));
+        path.line_to((-1.8, 0.7));
+        path.close_path();
+        path.apply_affine(Affine::translate(at.to_vec2()) * Affine::rotate(turn) * Affine::scale(size));
+        self.p.stroke(0.8 * size, BLACK, &path);
+        self.p.fill(GOLD, &path);
     }
 
     /// A bar, its width in tiles.

@@ -209,7 +209,7 @@ impl Mods {
             for setting in replaced {
                 if let Some(by) = changed.get(&setting) {
                     let by: Vec<_> = by.iter().map(|&i| &*names[i]).collect();
-                    m.clashes.push(format!("{}, also changed by {}", clean(&setting, 100), by.join(", ")));
+                    m.clashes.push(format!("Replaces {} from {}", clean(&setting, 100), by.join(", ")));
                 }
             }
             note(&file.parse().expect("it was just added"), "", i, &mut changed);
@@ -290,7 +290,7 @@ fn load(id: String, odd: bool, folder: &Path) -> Mod {
             return Err("Its folder needs a shorter name without unusual characters".into());
         }
         if label.game != VERSION {
-            return Err(format!("Made for Dreadfront {}, this is {VERSION}", clean(&label.game, 20)));
+            return Err(format!("Made for Dreadfront {}, but this is {VERSION}", clean(&label.game, 20)));
         }
         Ok(read(&folder.join("rules.toml"))?.unwrap_or_default())
     });
@@ -394,7 +394,7 @@ pub mod tests {
             ("rules", "rules.toml: match.win_share is 500"),
             ("big", "rules.toml is larger than 256 KB"),
             ("latin", "rules.toml isn't UTF-8 text"),
-            ("old", "Made for Dreadfront 0.0.1, this is "),
+            ("old", "Made for Dreadfront 0.0.1, but this is "),
             ("unnamed", "missing field 'name'"),
             ("odd name", "Its folder needs a shorter name"),
             ("device", "rules.toml isn't a plain file"),
@@ -426,12 +426,12 @@ pub mod tests {
         assert!(mods.list[0].clashes.is_empty());
         assert_eq!(
             mods.list[1].clashes,
-            ["match.win_share, also changed by The a", "buildings.city.price, also changed by The a"]
+            ["Replaces match.win_share from The a", "Replaces buildings.city.price from The a"]
         );
 
         mods.raise("b");
         assert_eq!((ids(&mods), win_share(&mods)), (vec!["b", "a"], 60));
-        assert_eq!(mods.list[1].clashes, ["match.win_share, also changed by The b"], "x0.5 keeps the price");
+        assert_eq!(mods.list[1].clashes, ["Replaces match.win_share from The b"], "x0.5 keeps the price");
         mods.raise("b");
         assert_eq!(ids(&mods), ["b", "a"], "already first");
     }

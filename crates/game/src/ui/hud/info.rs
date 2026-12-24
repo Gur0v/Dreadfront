@@ -1,6 +1,6 @@
 //! The panel about whoever the mouse is on, or the picked player.
 
-use sim::{Kind, Order, Role, TICKS_PER_SECOND};
+use sim::{Order, Role, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME, Tool};
 use crate::ui::look;
@@ -71,7 +71,7 @@ impl Hud<'_> {
                 deeds.push(("Extend", ALLIED, ally));
                 deeds.push(("Break", HOSTILE, Action::Order(Order::Betray { player: ME, ally: id })));
             } else {
-                deeds.push(("Ask for alliance", ALLIED, ally));
+                deeds.push(("Ask for an alliance", ALLIED, ally));
                 let target = Action::Order(Order::Target { player: ME, who: id });
                 deeds.push(("Mark as target", HOSTILE, able(world.can_target(ME, id), target)));
             }
@@ -86,12 +86,14 @@ impl Hud<'_> {
         for (name, ink, action) in deeds {
             let wide = self.p.width(name, 14.0) + spare;
             self.block(at, y, wide, 32.0, RAISED);
+            self.frame(at, y, wide, 32.0, INK.with_alpha(0.08));
             self.press((at, y, wide, 32.0), INK, if settled { action } else { Action::Nothing });
             let ink = if matches!(action, Action::Say(_)) { MUTED } else { ink };
             self.strong(name, 14.0, at + wide / 2.0, y + 16.0, CENTER, ink);
             at += wide + 4.0;
         }
         self.block(x + close, y, 32.0, 32.0, RAISED);
+        self.frame(x + close, y, 32.0, 32.0, INK.with_alpha(0.08));
         self.press((x + close, y, 32.0, 32.0), INK, Action::Unpin);
         self.icon(Icon::Cross, x + close + 16.0, y + 16.0, 6.0, SOFT);
     }
@@ -152,13 +154,16 @@ impl Hud<'_> {
         self.troop_bar(x + 16.0, row - 12.0, 184.0, player.troops as f64 / max as f64, 0.0, id == ME);
         let count = format!("{} / {}", troops(player.troops), troops(max));
         self.text(&count, 13.0, x + 108.0, row, CENTER, INK);
+        // In the order of the buttons at the bottom.
+        let kinds = Tool::ALL.into_iter().chain(Tool::added(&world.rules));
+        let kinds = kinds.filter_map(|t| if let Tool::Build(kind) = t { Some(kind) } else { None });
         // shortcut: the second row ends after ten kinds. Make it scroll if a mod needs more.
-        for (i, &n) in player.levels.iter().enumerate().take(KINDS + 10) {
-            let kind = Kind(i as u8);
+        for (i, kind) in kinds.enumerate().take(KINDS + 10) {
+            let n = player.levels[kind.index()];
             let (bx, row) = if i < KINDS {
-                (x + 214.0 + 44.0 * i as f64, row)
+                (x + 212.0 + 44.0 * i as f64, row)
             } else {
-                (x + 16.0 + 46.0 * (i - KINDS) as f64, row + 28.0)
+                (x + 16.0 + 44.0 * (i - KINDS) as f64, row + 28.0)
             };
             let ink = INK.with_alpha(if n > 0 { 1.0 } else { 0.5 });
             self.icon(Tool::Build(kind).words(&world.rules).2, bx + 8.0, row, 8.0, ink);

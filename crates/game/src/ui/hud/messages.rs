@@ -4,7 +4,7 @@ use sim::{Order, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME};
 use crate::ui::look;
-use crate::ui::paint::{CENTER, HOSTILE, INK, LEFT, MUTED, PANEL, RIGHT};
+use crate::ui::paint::{CENTER, HOSTILE, INK, LEFT, MUTED, RIGHT};
 
 use super::{GAP, Hud, RADIUS, WIDTH};
 
@@ -16,7 +16,7 @@ impl Hud<'_> {
     pub(super) fn events(&mut self, above: f64) {
         let world = &self.game.world;
         let (wide, x) = (EVENTS, self.w - EVENTS - GAP);
-        let beside = self.w >= WIDTH + 2.0 * (EVENTS + 2.0 * GAP);
+        let beside = self.w >= self.width() + 2.0 * (EVENTS + 2.0 * GAP);
         let mut y = if beside { self.h } else { above } - GAP;
         let messages = self.game.toast.is_some() || self.headline().is_some();
         let highest = self.lane().1 + self.info_height() + if messages { 112.0 } else { GAP };
@@ -31,7 +31,7 @@ impl Hud<'_> {
             let text = if new {
                 format!("{name} wants an alliance")
             } else {
-                format!("Extend alliance with {name}?")
+                format!("Extend your alliance with {name}?")
             };
             self.strong(&text, 14.0, x + 16.0, y + 20.0, LEFT, INK);
             // How long the offer stands.
@@ -48,7 +48,7 @@ impl Hud<'_> {
         }
         if offers.len() > fit {
             y -= 24.0;
-            self.block(x, y, wide, 24.0, PANEL.with_alpha(0.95));
+            self.panel(x, y, wide, 24.0);
             let text = format!("{} more alliances to answer", offers.len() - fit);
             self.text(&text, 14.0, x + 16.0, y + 12.0, LEFT, INK);
             y -= 4.0;
@@ -57,14 +57,12 @@ impl Hud<'_> {
         let push = self.game.log.front().map_or(1.0, |l| ((self.game.now - l.born) / 0.14).min(1.0));
         y += 28.0 * (1.0 - push);
         for line in self.game.log.iter().take(6) {
-            let age = self.game.now - line.born;
-            let fade = (age / 0.14).min(1.0).min((8.0 - age) / 0.2).max(0.0) as f32;
             if y - 24.0 < highest {
                 break;
             }
             y -= 24.0;
-            self.block(x, y, wide, 24.0, PANEL.with_alpha(0.95 * fade));
-            self.text(&line.text, 14.0, x + 16.0, y + 12.0, LEFT, line.color.with_alpha(fade));
+            self.panel(x, y, wide, 24.0);
+            self.text(&line.text, 14.0, x + 16.0, y + 12.0, LEFT, line.color);
             y -= 4.0;
         }
     }
@@ -89,14 +87,12 @@ impl Hud<'_> {
             self.p.panel(self.rect(x - wide / 2.0, y - 20.0, wide, 40.0), RADIUS, self.s);
             self.strong(line, 20.0, x, y, CENTER, INK);
         }
-        if let Some((toast, born)) = self.game.toast {
+        if let Some((toast, _)) = self.game.toast {
             let wide = self.p.width(toast, 14.0) + 32.0;
-            let (y, age) = (y + 48.0, self.game.now - born);
+            let y = y + 48.0;
             let area = self.rect(x - wide / 2.0, y - 16.0, wide, 32.0);
-            self.p.fade((age / 0.14).min((2.0 - age) / 0.2).clamp(0.0, 1.0), area.inflate(16.0, 16.0));
             self.p.panel(area, RADIUS, self.s);
             self.text(toast, 14.0, x, y, CENTER, HOSTILE);
-            self.p.end_fade();
         }
     }
 }

@@ -37,6 +37,7 @@ pub enum Action {
     MoreTools,
     /// Opens the list of mods, or closes it.
     Mods,
+    CloseMods,
     ModPage(usize),
     /// Turns a mod on or off, by its place in the list.
     SwitchMod(usize),
@@ -54,6 +55,11 @@ pub(super) struct Press {
 
 impl Game {
     /// What's under the mouse on the screen itself.
+    /// Whether the mouse is on plain words that can be clicked.
+    pub fn on_link(&self) -> bool {
+        self.under_mouse() == Some(Action::Mods)
+    }
+
     pub fn under_mouse(&self) -> Option<Action> {
         let at = self.mouse_point();
         self.hits.iter().rev().find(|(rect, _): &&(Rect, _)| rect.contains(at)).map(|h| h.1)
@@ -277,6 +283,7 @@ impl Game {
             Action::Watch => (self.watching, self.ended) = (true, None),
             Action::MoreTools => self.shelf += 1,
             Action::Mods => self.mod_page = if self.mod_page.is_some() { None } else { Some(0) },
+            Action::CloseMods => self.mod_page = None,
             Action::ModPage(page) => self.mod_page = Some(page),
             Action::SwitchMod(i) => {
                 let Some((id, on)) = self.mods.list.get(i).map(|m| (m.id.clone(), m.on)) else { return };

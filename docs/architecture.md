@@ -9,32 +9,6 @@ Four crates, each using only the ones above it:
 | `shaders` | The map's GPU code in Rust, compiled by [rust-gpu](https://github.com/Rust-GPU/rust-gpu); uses `tile`, not `sim` |
 | `game` | The window, the input and everything you see |
 
-## A tick
-
-Ten times a second, `game` hands `World::step` the player's orders and the computer players add theirs. Then troops
-grow, fronts advance, and ships, trains and nukes travel. `sim` checks every order, whoever sent it, and ignores the
-ones that break the rules.
-
-It reports back in two lists: `changed` has the tiles to upload again, and `events` has what the player should hear
-about.
-
-## The rules
-
-`mods/base/rules.toml` has the base game's numbers and abilities, in the same format as a [mod](modding.md). `sim` asks
-what a building can do (`harbor`, `launches`, `intercepts`) rather than which one it is, so those from mods work like
-any other. A match keeps the rules it started with.
-
-The AI is the exception: it only knows the base game's buildings, ships and nukes.
-
-## The same match everywhere
-
-The same map, rules, orders and settings must give the same match on every machine. Bugs can then be repeated, `bench` can show
-that a cleanup changed nothing, and multiplayer could one day work by only sending orders.
-
-So `sim` has no clock and no outside randomness. Its dice are hashes of the player and the tick. It only uses float
-functions that round the same everywhere, and `math.rs` has its own `pow`, `exp` and `ln`. The lints in
-`crates/sim/clippy.toml` enforce this.
-
 ## Where things are
 
 In `crates/sim/src`, each file is one topic:
@@ -62,6 +36,32 @@ In `crates/game/src`:
 | `ui/overlay.rs` | What's on the map: buildings, ships, names and front lines |
 | `ui/hud/`, `ui/menu.rs` | The panels, and the round menu |
 | `ui/paint.rs`, `ui/look.rs` | Shapes, text and icons, and each player's name and colors |
+
+## A tick
+
+Ten times a second, `game` hands `World::step` the player's orders and the computer players add theirs. Then troops
+grow, fronts advance, and ships, trains and nukes travel. `sim` checks every order, whoever sent it, and ignores the
+ones that break the rules.
+
+It reports back in two lists: `changed` has the tiles to upload again, and `events` has what the player should hear
+about.
+
+## The rules
+
+`mods/base/rules.toml` has the base game's numbers and abilities, in the same format as a [mod](modding.md). `sim` asks
+what a building can do (`harbor`, `launches`, `intercepts`) rather than which one it is, so those from mods work like
+any other. A match keeps the rules it started with.
+
+The AI is the exception: it only knows the base game's buildings, ships and nukes.
+
+## The same match everywhere
+
+The same map, rules, orders and settings must give the same match on every machine. Bugs can then be repeated, `bench`
+can show that a cleanup changed nothing, and multiplayer could one day work by only sending orders.
+
+So `sim` has no clock and no outside randomness. Its dice are hashes of the player and the tick. It only uses float
+functions that round the same everywhere, and `math.rs` has its own `pow`, `exp` and `ln`. The lints in
+`crates/sim/clippy.toml` enforce this.
 
 ## Drawing
 

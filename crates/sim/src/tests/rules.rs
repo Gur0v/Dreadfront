@@ -86,13 +86,13 @@ fn bad_mods_say_what_is_wrong() {
         ("buildings.post.guards.radius = 'x100'", "guards.radius is 3000, but has to be from 1 to 100"),
         ("buildings.city.shares_price_with = ['tower']", "there is no building `tower`"),
         ("buildings.tower.name = 'Tower'", "buildings.tower: missing setting `about`"),
-        ("nukes.mirv.splits.into = 'mirv'", "names a nuke that splits, too"),
+        ("nukes.mirv.splits.into = 'mirv'", "names a nuke that also splits"),
         ("nukes.warhead.blast.half = 200", "splits.count is 350"),
         ("players.human.start_troops = [1, 2]", "or four: for Easy"),
         ("ships.warship.speed = 50", "ships.warship: speed is 50"),
         ("ships.warship.name = ''", "ships.warship: name has to be"),
         (&format!("{action} }}"), "actions.x: missing setting `gives`"),
-        (&format!("{action}, gives = {{}} }}"), "actions.x: gives has neither"),
+        (&format!("{action}, gives = {{}} }}"), "gives needs troops or gold"),
     ] {
         let error = modded(file).unwrap_err();
         assert!(error.contains(why), "{}: {error}", &file[..file.len().min(80)]);

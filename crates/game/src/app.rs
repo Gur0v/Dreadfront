@@ -9,7 +9,7 @@ use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
-use winit::window::{Window, WindowId};
+use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::canvas::Canvas;
 use crate::game::Game;
@@ -24,6 +24,8 @@ struct Gpu {
 pub struct App {
     game: Game,
     gpu: Option<Gpu>,
+    /// Whether the cursor is a hand.
+    hand: bool,
     last: Instant,
 }
 
@@ -33,6 +35,11 @@ impl App {
         self.last = Instant::now();
         self.game.advance(dt.as_secs_f64());
         let Some(gpu) = &mut self.gpu else { return };
+        let hand = self.game.on_link();
+        if hand != self.hand {
+            self.hand = hand;
+            gpu.window.set_cursor(if hand { CursorIcon::Pointer } else { CursorIcon::Default });
+        }
         let frame = match gpu.surface.get_current_texture() {
             Frame::Success(frame) => frame,
             Frame::Timeout | Frame::Occluded => {
@@ -108,7 +115,7 @@ async fn open(event_loop: &ActiveEventLoop) -> Gpu {
 
 impl App {
     pub fn new(game: Game) -> Self {
-        Self { game, gpu: None, last: Instant::now() }
+        Self { game, gpu: None, hand: false, last: Instant::now() }
     }
 }
 

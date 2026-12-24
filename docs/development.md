@@ -63,7 +63,3 @@ cargo run --release -p sim --example arena impossible hard 20 15
 
 Use it for any change to the AI. Results vary a lot from map to map, so look at the "give or take" too. If you tuned a
 setting, check it on maps you didn't tune it on.
-
-## Commits
-
-Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), such as `fix: keep boats off lakes`.

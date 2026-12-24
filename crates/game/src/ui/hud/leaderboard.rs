@@ -43,7 +43,7 @@ impl Hud<'_> {
             }
             let middle = y + 14.0;
             self.text(&(rank + 1).to_string(), 13.0, left + 36.0, middle, RIGHT, MUTED);
-            self.block(left + 46.0, y + 9.0, 10.0, 10.0, look::color(world, id));
+            self.block(left + 44.0, y + 8.0, 12.0, 12.0, look::color(world, id));
             let name = look::name(world, id, ME);
             if id == ME {
                 self.strong(&name, 13.0, left + 64.0, middle, LEFT, INK);

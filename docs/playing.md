@@ -1,90 +1,155 @@
 # How to play
 
-You win by owning 80% of the land that isn't covered in fallout. If nobody has managed that after 170 minutes, the
-largest player wins.
+Own 80% of the land that isn't covered in fallout and you win. If nobody has managed that after 170 minutes, the largest
+player wins.
 
-## The basics
+- [Your first minutes](#your-first-minutes)
+- [Controls](#controls)
+- [Troops and land](#troops-and-land)
+- [Buildings](#buildings)
+- [Boats and warships](#boats-and-warships)
+- [Nukes](#nukes)
+- [Alliances and trade](#alliances-and-trade)
+- [Nations and tribes](#nations-and-tribes)
 
-Your army is also your health. Troops grow by themselves, fastest when you're about 40% full. Send too many and a
-neighbor walks in. Keep too many and they stop growing. The slider sets how much of your army each attack sends.
+## Your first minutes
 
-Mountains and highland cost more troops and time than plains. If you cut someone off, the enclosed land is yours, and a
-player pushed below 100 tiles falls at once. Beaten players leave you gold. When land changes hands, so do the buildings
-on it, except defence posts.
+1. Pick a difficulty and click the map where you want to start.
+2. Click the free land next to yours to spread out. Tribes are weak, so take theirs next.
+3. Set how much of your army each attack sends with the slider at the bottom.
+4. When you have 125K gold, press `1` and click your land to build a city. It makes room for more troops.
+5. Right-click a nation next to you and ask for an alliance, so you have one neighbor less to worry about.
 
 In the first five seconds you can attack free land and tribes, but not nations, and you can't launch nukes.
 
 ## Controls
 
+The buttons at the bottom build things. Each shows its number key and its price. The right mouse button opens a round
+menu with what you can do at that spot.
+
+### Mouse
+
 | Control | What it does |
 |---|---|
-| Left click | Attack the land you click, by boat if it's across water |
-| Right click | The round menu: attack, build, boats, alliances, nukes |
-| Drag, scroll | Pan, zoom at the mouse. `WASD` or arrows and `Q` and `E` work too |
-| Slider, `Shift`+scroll, `T` and `Y` | How much of your army each attack sends |
-| `1` to `0` | City, factory, port, defence post, silo, SAM, warship, atom bomb, hydrogen bomb, MIRV |
-| Click a warship, then the sea | Move it. `X` picks all of them |
-| `B`, `G` | Send a boat, attack |
-| `K`, `L`, `N` | Offer an alliance, break it, mark a target |
-| `J`, `O` | Give an ally a third of your troops or gold |
-| `Shift`+`R` | Strike back at the last attacker |
-| `C`, `Space` | Go home, show who's friend or foe |
-| `P`, `,` and `.` | Pause, slower, faster |
-| `Esc` | Put away the tool, the menu, the ships |
+| Left click | Attack that land, by boat if it's across water |
+| Right click | Open the round menu |
+| Middle click | Upgrade your building there |
+| `Ctrl`+click | Open the build menu |
+| Drag | Move the map |
+| Scroll | Zoom |
+| `Shift`+scroll | Change how much of your army each attack sends |
 
-## Buildings and ships
+### Keys for the spot under the mouse
 
-| | First price | What it does |
-|---|---|---|
-| City | 125K | Room for 25K more troops |
-| Factory | 125K | Lays rails to cities and ports in range, and sends trains that earn gold |
-| Port | 125K | Sends trade ships that earn gold for both sides |
-| Defence post | 50K | Attackers near it lose five times the troops and take three times as long |
-| Missile silo | 1M | Launches nukes |
-| SAM launcher | 1.5M | Shoots down nukes in range |
-| Warship | 250K | Sinks boats and warships, and captures trade ships. Needs a port |
+| Key | What it does |
+|---|---|
+| `G` | Attack |
+| `B` | Send a boat |
+| `K` | Ask for an alliance or extend it |
+| `L` | Break the alliance |
+| `N` | Mark a target for your allies |
+| `J`, `O` | Give an ally a third of your troops, or of your gold |
 
-Most prices rise with each one you buy. If you build next to one of the same kind, it gains a level instead. Hold `H` to
-build a new one. A silo or SAM can fire once per level before it reloads, which takes nine seconds.
+### Other keys
 
-Tearing a building down takes ten seconds. If an attacker captures it in time, they keep it.
+| Key | What it does |
+|---|---|
+| `T`, `Y` | Send less or more of your army with each attack |
+| `Shift`+`R` | Strike back at the last nation that attacked you |
+| `X` | Pick all your warships |
+| `WASD` or arrows | Move the map |
+| `Q`, `E` | Zoom |
+| `C` | Go to your land |
+| `Space` | Show who's friend or foe |
+| `P` | Pause |
+| `,` and `.` | Slower, faster |
+| `Esc` | Put away what you picked or opened |
 
-You can have three boats at sea. A red ring means a warship is after someone. You only see it on your own warships and
-on those hunting your ships. A white ring means you picked it.
+## Troops and land
+
+Your army is also your health. Troops grow by themselves, fastest when you're about 40% full. Send too many and a
+neighbor walks in. Keep too many and they stop growing.
+
+Mountains and highland cost more troops and time than plains. If you cut someone off, the enclosed land is yours. A
+player pushed below 100 tiles falls at once and leaves you gold.
+
+## Buildings
+
+| Key | Building | First price | What it does |
+|---|---|---|---|
+| `1` | City | 125K | Room for 25K more troops |
+| `2` | Factory | 125K | Lays rails to cities and ports in range, and sends trains that earn gold |
+| `3` | Port | 125K | Sends trade ships that earn gold for both sides, and lets you buy warships |
+| `4` | Defence post | 50K | Attackers near it lose five times the troops and take three times as long |
+| `5` | Missile silo | 1M | Launches nukes |
+| `6` | SAM launcher | 1.5M | Shoots down nukes in range |
+
+Most prices rise with each one you buy.
+
+If you build next to one of the same kind, it gains a level instead. Hold `H` to build a new one. A silo or SAM can fire
+once per level before it reloads, which takes nine seconds.
+
+When land changes hands, so do the buildings on it, except defence posts. Tearing a building down takes ten seconds. If
+an attacker captures it in time, they keep it.
+
+## Boats and warships
+
+You can have three boats at sea. They carry troops to land you can't reach on foot.
+
+Warships sink boats and other warships, and capture trade ships. The first costs 250K, and you need a port. Press `7`
+and click the sea to buy one. To move a warship, click it and then the sea.
+
+A white ring marks the ones you picked. A red ring marks a warship that's after a boat or another warship, if either
+side is you.
+
+Warships can earn up to three chevrons. Sinking a warship is worth one, and so are ten boats or 25 captured trade ships.
+Each chevron adds 20% health and damage.
 
 ## Nukes
 
-| | Price | What it does |
-|---|---|---|
-| Atom bomb | 750K | Small blast |
-| Hydrogen bomb | 5M | Huge blast |
-| MIRV | 25M | Splits into warheads over one player's land. Each one ever fired adds 15M to the price |
+You need a missile silo to launch these.
 
-SAMs can only hit a nuke near where it starts or lands, so sending several at once gets past them. Land with fallout on
-it is slow and costly to take. Once someone takes it, the fallout is gone.
+| Key | Nuke | Price | What it does |
+|---|---|---|---|
+| `8` | Atom bomb | 750K | Small blast |
+| `9` | Hydrogen bomb | 5M | Huge blast |
+| `0` | MIRV | 25M | Splits into warheads over one player's land. Each one anyone fires adds 15M to the price |
 
-## Alliances
+SAMs can only hit a nuke near where it starts or lands, so sending several at once gets past them.
+
+Land with fallout on it is slow and costly to take. Once someone takes it, the fallout is gone.
+
+## Alliances and trade
 
 An alliance lasts five minutes. In the last 30 seconds, you can both agree to extend it. Allies can't attack each other,
 but they can send each other troops and gold.
 
-Break one and you're a traitor for 30 seconds. Attackers lose half as many troops against you, and your neighbors think
-less of you. A nuke that hits enough of an ally's land breaks the alliance too.
+If you break one, you're a traitor for 30 seconds. Attackers lose half as many troops against you, and your neighbors
+think less of you. A nuke that hits enough of an ally's land breaks the alliance too.
 
-Right-click a country and pick **Info** to keep its panel open. Its buttons stop trade, ally, send gifts and mark a
-target for your allies.
+To deal with someone, right-click their land and pick **Info**. The panel stays open, and its buttons stop trade, ask
+for an alliance, send gifts and mark a target for your allies. On your own land, they stop or resume trade with
+everyone.
 
-## Difficulties
+## Nations and tribes
 
-| | Nations |
+Tribes are weak on every difficulty. Nations get smarter. Hard ones also do what Medium ones do, and Impossible ones do
+all of it:
+
+| Difficulty | What nations do |
 |---|---|
 | Easy | Follow simple habits |
 | Medium | Weigh which war is worth it, and plan their buildings |
-| Hard | Also choose allies that help them, land from the sea, raid trade routes, stop trade with those they hate, and fire barrages to break SAMs |
+| Hard | Choose allies that help them, land from the sea, raid trade routes, stop trade with those they hate, and fire barrages to break SAMs |
 | Impossible | Decide twice a second, call off lost wars, strike whoever is busy fighting, starve strong neighbors of trade, and betray weak allies |
 
-Below Impossible, nations can't have armies as big as yours: they get half your room on Easy, 75% on Medium and 85% on
-Hard. They also start smaller and grow a little slower, and on Easy and Medium they sometimes spare you. On Impossible
-they get the same numbers as you and no other help. They pick a war with you the way they would with any nation.
+They also get stronger:
 
-Tribes are weak on every difficulty.
+| Difficulty | Biggest army compared to yours | Other help for you |
+|---|---|---|
+| Easy | 50% | They start smaller, grow a little slower and sometimes spare you |
+| Medium | 75% | They start smaller, grow a little slower and sometimes spare you |
+| Hard | 85% | They start smaller and grow a little slower |
+| Impossible | 100% | None. They get the same numbers as you, and no more |
+
+On every difficulty, they pick a war with you the way they would with any nation.

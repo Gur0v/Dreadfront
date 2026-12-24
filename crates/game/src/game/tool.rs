@@ -70,8 +70,8 @@ impl Tool {
     /// What has to be built before this can be used, if anything.
     pub fn needs(self, world: &World) -> Option<&'static str> {
         match self {
-            Self::Warship(_) if !world.has(ME, |b| b.harbor) => Some("Needs a port first"),
-            Self::Nuke(_) if !world.has(ME, |b| b.launches) => Some("Needs a missile silo first"),
+            Self::Warship(_) if !world.has(ME, |b| b.harbor) => Some("Needs a port"),
+            Self::Nuke(_) if !world.has(ME, |b| b.launches) => Some("Needs a missile silo"),
             _ => None,
         }
     }

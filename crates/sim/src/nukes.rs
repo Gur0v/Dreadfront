@@ -116,7 +116,7 @@ impl World {
             return Err("Not possible");
         }
         if !self.has(player, |b| b.launches) {
-            return Err("Needs a silo");
+            return Err("Needs a missile silo");
         }
         if self.immune() {
             return Err("Too early for nukes");
@@ -137,7 +137,7 @@ impl World {
             .filter(|b| b.tubes.iter().any(|&t| t <= self.tick))
             .map(|b| b.at)
             .min_by_key(|&b| (self.distance(b, at), b))
-            .ok_or("Silos are reloading")
+            .ok_or("Missile silos are reloading")
     }
 
     pub(crate) fn launch(&mut self, player: u32, weapon: Weapon, to: u32) {

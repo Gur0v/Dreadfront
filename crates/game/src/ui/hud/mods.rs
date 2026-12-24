@@ -1,6 +1,9 @@
 //! The list of mods on the start screen.
 
+use vello::peniko::Color;
+
 use crate::game::Action;
+use crate::mods::Mod;
 use crate::ui::paint::{CENTER, HOSTILE, INK, Icon, LEFT, MUTED, OURS, RAISED, SOFT, WARNING};
 
 use super::{GAP, Hud, WIDTH};
@@ -8,7 +11,16 @@ use super::{GAP, Hud, WIDTH};
 /// The height of a mod with the gap below it.
 const ROW: f64 = 52.0;
 /// Of everything that isn't a mod: the title, and what's said about the one under the mouse.
-const REST: f64 = 148.0;
+const REST: f64 = 140.0;
+
+/// What matters most about a mod, and its color.
+fn said(m: &Mod) -> (String, Color) {
+    match &m.error {
+        Some(why) => (why.clone(), HOSTILE),
+        None if m.on && !m.clashes.is_empty() => (m.clashes.join(". "), WARNING),
+        None => (m.about.clone(), SOFT),
+    }
+}
 
 impl Hud<'_> {
     /// As much of a text as fits.
@@ -57,7 +69,7 @@ impl Hud<'_> {
         self.panel(x, y, WIDTH, tall);
         let (left, right) = (x + 24.0, x + WIDTH - 24.0);
         self.strong("Mods", 16.0, left, y + 26.0, LEFT, INK);
-        self.press((right - 24.0, y + 10.0, 32.0, 32.0), INK, Action::Mods);
+        self.press((right - 24.0, y + 10.0, 32.0, 32.0), INK, Action::CloseMods);
         self.icon(Icon::Cross, right - 8.0, y + 26.0, 6.0, SOFT);
 
         let pages = list.len().div_ceil(fit).max(1);
@@ -78,8 +90,8 @@ impl Hud<'_> {
             self.block(left, row, right - left, ROW - 4.0, RAISED);
             let works = m.error.is_none();
             // Also one with an error: it may only need the mod it builds on.
-            if self.press((left, row, wide, ROW - 4.0), INK, Action::SwitchMod(i)) {
-                about = Some(i);
+            if self.press((left, row, right - left, ROW - 4.0), INK, Action::SwitchMod(i)) {
+                about = Some((i, self.p.width(&said(m).0, 13.0) <= wide - 52.0));
             }
             let (bx, by) = (left + 12.0, row + 16.0);
             if m.on {
@@ -89,12 +101,8 @@ impl Hud<'_> {
             }
             let ink = if works { INK } else { MUTED };
             let name = self.cut(&m.name, 14.0, wide - 52.0);
-            let (line, color) = match (&m.error, m.clashes.first()) {
-                (Some(why), _) => (why, HOSTILE),
-                (None, Some(clash)) if m.on => (clash, WARNING),
-                _ => (&m.about, SOFT),
-            };
-            let line = self.cut(line, 13.0, wide - 52.0);
+            let (line, color) = said(m);
+            let line = self.cut(&line, 13.0, wide - 52.0);
             let high = if line.is_empty() { 24.0 } else { 16.0 };
             self.strong(&name, 14.0, left + 40.0, row + high, LEFT, ink);
             self.text(&line, 13.0, left + 40.0, row + 34.0, LEFT, color);
@@ -112,17 +120,13 @@ impl Hud<'_> {
         }
 
         // What's under the mouse, or how this works.
-        let foot = y + tall - 88.0;
-        let (text, ink) = match about.map(|i| &list[i]) {
+        let foot = y + tall - 80.0;
+        let (text, ink) = match about.map(|(i, whole)| (&list[i], whole)) {
             _ if game.mods.error().is_some() => (game.mods.error().unwrap_or_default().to_owned(), HOSTILE),
-            Some(m) if m.error.is_some() => (m.error.clone().unwrap_or_default(), HOSTILE),
-            Some(m) if m.on && !m.clashes.is_empty() => {
-                (format!("This mod wins over others above it: {}", m.clashes.join("; ")), WARNING)
-            }
-            Some(m) => (
-                if m.author.is_empty() { m.about.clone() } else { format!("{} By {}", m.about, m.author) },
-                SOFT,
-            ),
+            // The row says it all.
+            Some((m, true)) if m.author.is_empty() => (String::new(), SOFT),
+            Some((m, true)) => (format!("Made by {}", m.author), SOFT),
+            Some((m, false)) => said(m),
             None => {
                 let place = game.mods.path().map_or("This system has no folder for mods".into(), |p| {
                     format!("Mods go in {}", p.display())
@@ -131,8 +135,8 @@ impl Hud<'_> {
                 (format!("{}{place}", if list.len() > 1 { order } else { "" }), SOFT)
             }
         };
-        for (i, line) in self.lines(&text, 13.0, right - left, 4).iter().enumerate() {
-            self.text(line, 13.0, left, foot + 12.0 + 18.0 * i as f64, LEFT, ink);
+        for (i, line) in self.lines(&text, 13.0, right - left, 3).iter().enumerate() {
+            self.text(line, 13.0, left, foot + 12.0 + 20.0 * i as f64, LEFT, ink);
         }
     }
 

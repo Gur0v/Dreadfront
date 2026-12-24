@@ -35,7 +35,7 @@ pub struct Game {
     pub mods: Mods,
     /// The page of the list of mods that's open.
     pub mod_page: Option<usize>,
-    /// Which of the buttons that mods add show, in rows.
+    /// Which of the buttons that mods add show, if not all fit.
     pub shelf: usize,
     pub orders: Vec<Order>,
     /// Seconds since the window opened.
@@ -167,6 +167,15 @@ impl Game {
     /// How far the time is into the next tick, 0 to 1.
     pub fn partial(&self) -> f64 {
         (self.behind / TICK).min(1.0)
+    }
+
+    /// Whether a warship is shooting at someone and one of the two is mine. Other people's fights
+    /// are only noise, and nobody shoots at trade ships.
+    pub fn in_my_fight(&self, ship: &sim::Warship) -> bool {
+        ship.prey.is_some_and(|prey| {
+            let ours = ship.player == ME || self.world.ship_owner(prey) == Some(ME);
+            ours && self.world.trade.iter().all(|t| t.id != prey)
+        })
     }
 
     /// Alliances to answer: with whom, whether it's a new one, and the ticks left.

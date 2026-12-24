@@ -535,7 +535,7 @@ fn plain(error: &toml::de::Error) -> String {
             ("expected f64", "expected a number"),
             ("expected a boolean", "expected true or false"),
             ("boolean ", ""),
-            ("expected a string", "expected a text"),
+            ("expected a string", "expected text in quotes"),
         ];
         let part = part.to_owned();
         if i % 2 == 1 { part } else { meanings.iter().fold(part, |part, (from, to)| part.replace(from, to)) }
@@ -734,7 +734,7 @@ impl NukeRules {
             within(split.gap, 0, 5000, "splits.gap")?;
             let part = &all[split.into.index()];
             if part.split.is_some() {
-                return Err("splits.into names a nuke that splits, too".into());
+                return Err("splits.into names a nuke that also splits".into());
             }
             // All of them land within a second or two.
             let most = (2_000_000 / part.blast.half.pow(2).max(1) as usize).min(1000);
@@ -759,7 +759,7 @@ impl ActionRules {
         within(self.gives.troops, 0, MOST, "gives.troops")?;
         within(self.gives.gold, 0, MOST, "gives.gold")?;
         if self.gives.troops == 0 && self.gives.gold == 0 {
-            return Err("gives has neither troops nor gold in it".into());
+            return Err("gives needs troops or gold".into());
         }
         Ok(())
     }

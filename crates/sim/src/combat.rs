@@ -68,7 +68,7 @@ impl World {
             return Err("Not possible");
         }
         if self.allied(player, target) {
-            return Err("You are allies");
+            return Err("You can't attack an ally");
         }
         let role = |p: u32| self.players[p as usize].role;
         if self.immune() && role(player) == Role::Human && target != 0 && role(target) != Role::Tribe {

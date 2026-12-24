@@ -48,7 +48,7 @@ fn building_upgrading_and_reasons_why_not() {
 
     game.tap(KeyCode::Digit8);
     game.click_at(home);
-    assert_eq!(game.toast.expect("a reason").0, "Needs a silo");
+    assert_eq!(game.toast.expect("a reason").0, "Needs a missile silo");
     game.tap(KeyCode::Escape);
     assert_eq!(game.tool, None);
 }
@@ -276,9 +276,9 @@ fn what_mods_add_has_buttons() {
     game.click_at(game.spot(game.home()));
     game.run(0.2);
     assert_eq!(game.world.buildings[0].kind, Kind(6));
-    assert!(game.hits.iter().all(|h| h.1 != Action::MoreTools), "one row is enough");
+    assert!(game.hits.iter().all(|h| h.1 != Action::MoreTools), "both fit");
 
-    // More than fit in a row: every one has its turn.
+    // More than fit: every one has its turn.
     let mut game = modded(40);
     game.resize(PhysicalSize::new(1600, 900), 2.0);
     game.paint();
@@ -288,7 +288,7 @@ fn what_mods_add_has_buttons() {
     let inside = |r: &vello::kurbo::Rect| r.x0 >= 0.0 && r.x1 <= 1600.0;
     assert!(game.hits.iter().filter(|h| h.1 == Action::Nothing).all(|h| inside(&h.0)), "its tip fits");
     let mut seen = std::collections::HashSet::new();
-    for _ in 0..18 {
+    for _ in 0..40 {
         game.paint();
         seen.extend(game.hits.iter().filter_map(|h| match h.1 {
             Action::Pick(tool) => Some(format!("{tool:?}")),
@@ -308,6 +308,7 @@ fn mods_are_turned_on_in_the_list() {
     game.resize(PhysicalSize::new(1600, 900), 1.0);
     let map = game.world.tiles.clone();
     game.press(Action::Mods);
+    assert!(game.on_link(), "the cursor is a hand");
     game.press(Action::SwitchMod(1));
     assert!(game.mods.list[1].on && game.world.rules.actions.len() == 1);
     assert_eq!(
@@ -385,4 +386,37 @@ fn apart(game: &mut Game, least: usize) {
             assert!(a.intersect(*b).area() < 1.0, "{w}x{h}: {a:?} lies on {b:?}");
         }
     }
+}
+
+/// A match of rich nations at sea, stepped until this is so.
+fn sea_match(until: impl Fn(&Game) -> bool) -> Game {
+    let mut game = Game::new(Mods::open(None), 7, Difficulty::Hard);
+    let free = |&t: &u32| tile::is_land(game.world.tiles[t as usize]) && game.world.owner(t) == tile::NOBODY;
+    let home = (0..game.world.tiles.len() as u32).find(free).expect("free land");
+    game.world.step(&[Order::Spawn { player: ME, at: home }]);
+    for tick in 0..3000 {
+        if tick % 300 == 0 {
+            game.world.players.iter_mut().skip(2).for_each(|p| p.gold += 1_000_000);
+        }
+        game.world.step(&[]);
+        if until(&game) {
+            return game;
+        }
+    }
+    panic!("it never happened");
+}
+
+#[test]
+fn only_fights_get_a_ring() {
+    let chased =
+        |g: &Game| g.world.warships.iter().position(|s| g.world.trade.iter().any(|t| Some(t.id) == s.prey));
+    let mut game = sea_match(|g| chased(g).is_some() && g.world.warships.len() > 1);
+    let i = chased(&game).expect("just found");
+    game.world.warships[i].player = ME;
+    assert!(!game.in_my_fight(&game.world.warships[i]), "it only follows a trade ship");
+    let other = game.world.warships.iter().find(|s| s.player != ME).expect("another").id;
+    game.world.warships[i].prey = Some(other);
+    assert!(game.in_my_fight(&game.world.warships[i]));
+    game.world.warships[i].player = 3;
+    assert_eq!(game.in_my_fight(&game.world.warships[i]), game.world.ship_owner(other) == Some(ME));
 }
