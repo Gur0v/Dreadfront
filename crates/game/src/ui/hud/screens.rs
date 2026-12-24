@@ -22,7 +22,7 @@ impl Hud<'_> {
         let on = self.game.mods.list.iter().filter(|m| m.on && m.error.is_none()).count();
         let label = if on == 0 { "Mods".into() } else { format!("Mods ({on} on)") };
         let wide = self.p.width(&label, 13.0) + 16.0;
-        // It has no shade under the mouse: the cursor turns into a hand.
+        // It has no shade under the mouse. The hand is enough.
         let area = self.rect(right - wide + 8.0, y + 84.0, wide, 24.0);
         self.p.hits.push((area, Action::Mods));
         self.text(&label, 13.0, right - wide / 2.0 + 8.0, y + 96.0, CENTER, INK);

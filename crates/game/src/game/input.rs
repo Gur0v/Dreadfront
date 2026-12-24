@@ -54,12 +54,17 @@ pub(super) struct Press {
 }
 
 impl Game {
-    /// What's under the mouse on the screen itself.
-    /// Whether the mouse is on plain words that can be clicked.
-    pub fn on_link(&self) -> bool {
-        self.under_mouse() == Some(Action::Mods)
+    /// Whether the cursor is a hand: on everything a click does something on, except the map.
+    pub fn on_button(&self) -> bool {
+        if let Some(menu) = &self.menu {
+            return menu.click(self).is_some_and(|does| does != Do::Ignore);
+        }
+        // What was pressed counts until it's let go, wherever the mouse is dragged.
+        let on = self.press.as_ref().map_or_else(|| self.under_mouse(), |press| press.on);
+        on.is_some_and(|action| action != Action::Nothing)
     }
 
+    /// What's under the mouse on the screen itself.
     pub fn under_mouse(&self) -> Option<Action> {
         let at = self.mouse_point();
         self.hits.iter().rev().find(|(rect, _): &&(Rect, _)| rect.contains(at)).map(|h| h.1)

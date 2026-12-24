@@ -35,7 +35,7 @@ impl App {
         self.last = Instant::now();
         self.game.advance(dt.as_secs_f64());
         let Some(gpu) = &mut self.gpu else { return };
-        let hand = self.game.on_link();
+        let hand = self.game.on_button();
         if hand != self.hand {
             self.hand = hand;
             gpu.window.set_cursor(if hand { CursorIcon::Pointer } else { CursorIcon::Default });

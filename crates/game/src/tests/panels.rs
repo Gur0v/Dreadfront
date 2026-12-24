@@ -300,6 +300,33 @@ fn what_mods_add_has_buttons() {
 }
 
 #[test]
+fn the_cursor_is_a_hand_on_buttons() {
+    let mut game = Game::playing();
+    game.paint();
+    let buttons: Vec<_> = game.hits.iter().filter(|h| h.1 != Action::Nothing).map(|h| h.0).collect();
+    assert!(buttons.len() > 15, "the tools, the slider, the clock and the leaderboard");
+    for area in buttons {
+        game.move_to(Vec2::new(area.center().x as f32, area.center().y as f32));
+        assert!(game.on_button(), "{area:?}");
+    }
+    let panel = game.hits.iter().find(|h| h.1 == Action::Nothing).expect("a panel").0;
+    game.move_to(Vec2::new(panel.x0 as f32 + 1.0, panel.y0 as f32 + 1.0));
+    assert!(!game.on_button(), "the edge of a panel does nothing");
+    let home = game.spot(game.home());
+    game.move_to(home);
+    assert!(!game.on_button(), "the map isn't a button");
+
+    // At your own land the round menu has Info at the top, and nothing to attack in the middle.
+    game.button(MouseButton::Right, ElementState::Pressed);
+    let middle = game.menu.as_ref().expect("open").at;
+    let middle = Vec2::new(middle.x as f32, middle.y as f32);
+    game.move_to(middle);
+    assert!(!game.on_button());
+    game.move_to(middle - Vec2::new(0.0, 65.0));
+    assert!(game.on_button());
+}
+
+#[test]
 fn mods_are_turned_on_in_the_list() {
     let folder = Folder::new("list");
     folder.add("a", "match.win_share = 60");
@@ -308,7 +335,7 @@ fn mods_are_turned_on_in_the_list() {
     game.resize(PhysicalSize::new(1600, 900), 1.0);
     let map = game.world.tiles.clone();
     game.press(Action::Mods);
-    assert!(game.on_link(), "the cursor is a hand");
+    assert!(game.on_button(), "the cursor is a hand");
     game.press(Action::SwitchMod(1));
     assert!(game.mods.list[1].on && game.world.rules.actions.len() == 1);
     assert_eq!(
