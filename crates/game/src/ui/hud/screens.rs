@@ -3,7 +3,6 @@
 use sim::{Difficulty, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME};
-use crate::ui::look;
 use crate::ui::paint::{BLACK, CENTER, INK, LEFT, OURS, RIGHT, SOFT};
 
 use super::{GAP, Hud, TITLE, WIDTH};
@@ -52,7 +51,7 @@ impl Hud<'_> {
         self.p.hits.push((all, Action::Nothing));
         let title = match world.winner {
             Some(ME) => "Victory".into(),
-            Some(winner) => format!("{} won", look::name(world, winner, ME)),
+            Some(winner) => format!("{} won", self.game.looks.name(world, winner, ME)),
             None => "You fell".into(),
         };
         let (wide, tall) = (WIDTH, 200.0);

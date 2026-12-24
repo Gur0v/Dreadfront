@@ -8,12 +8,15 @@ use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Deserializer};
 use toml::{Table, Value};
 
+use crate::effects::{Aim, Effect, EventRules, When};
 use crate::formula::{Formula, Var};
 use crate::{Role, TICKS_PER_SECOND, World};
 
 const BASE: &str = include_str!("../../../mods/base/rules.toml");
 /// Nobody has more troops or gold than this, and nothing costs more, so that sums always fit.
 pub(crate) const MOST: u64 = 1_000_000_000_000;
+/// More take a tick too long, and too much of a graphics card's memory.
+pub const MOST_TILES: u32 = 4_194_304;
 /// What the tile of any building that mods added says: which it is stands in
 /// [`World::buildings`]. A tile has only three bits for it.
 const MODDED: u32 = 7;
@@ -65,6 +68,7 @@ const NUKES: [&str; 4] = ["atom", "hydrogen", "mirv", "warhead"];
 pub struct Rules {
     #[serde(rename = "match")]
     pub game: MatchRules,
+    pub map: MapRules,
     pub troops: TroopRules,
     pub gold: GoldRules,
     pub players: PlayerRules,
@@ -77,6 +81,36 @@ pub struct Rules {
     pub nukes: Vec<NukeRules>,
     #[serde(skip)]
     pub actions: Vec<ActionRules>,
+    #[serde(skip)]
+    pub events: Vec<EventRules>,
+    #[serde(skip)]
+    pub ids: Ids,
+}
+
+/// What the files call everything in the lists of [`Rules`].
+#[derive(Clone, Debug, Default)]
+pub struct Ids {
+    pub buildings: Vec<String>,
+    pub ships: Vec<String>,
+    pub nukes: Vec<String>,
+    pub actions: Vec<String>,
+}
+
+/// The map the game makes, unless a mod brings a picture of one.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields, expecting = "a table")]
+pub struct MapRules {
+    pub width: u32,
+    pub height: u32,
+    /// Raises the land, or sinks it.
+    pub land: i32,
+    /// How large continents are, in percent.
+    pub continents: u32,
+    pub nations: usize,
+    pub tribes: usize,
+    /// The same map every time, unless it's `false`.
+    #[serde(default, deserialize_with = "unless_false")]
+    pub seed: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -316,14 +350,9 @@ pub struct ActionRules {
     pub price: Formula,
     #[serde(default)]
     pub cooldown_seconds: f64,
-    pub gives: Gives,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields, expecting = "a table")]
-pub struct Gives {
-    pub troops: Formula,
-    pub gold: u64,
+    #[serde(default)]
+    pub aim: Aim,
+    pub does: Vec<Effect>,
 }
 
 fn a_nuke() -> String {
@@ -589,14 +618,27 @@ impl Rules {
         let (kinds, buildings) = list::<BuildingRules>(&mut table, "buildings", &BUILDINGS)?;
         let (ship_keys, ships) = list::<ShipRules>(&mut table, "ships", &SHIPS)?;
         let (weapons, nukes) = list::<NukeRules>(&mut table, "nukes", &NUKES)?;
-        let (action_keys, actions) = list::<ActionRules>(&mut table, "actions", &[])?;
-        const REST: [&str; 5] = ["match", "troops", "gold", "players", "terrain"];
+        let (action_keys, mut actions) = list::<ActionRules>(&mut table, "actions", &[])?;
+        let (event_keys, mut events) = list::<EventRules>(&mut table, "events", &[])?;
+        for (does, id) in (actions
+            .iter_mut()
+            .zip(&action_keys)
+            .map(|(a, id)| (&mut a.does, format!("actions.{id}"))))
+        .chain(events.iter_mut().zip(&event_keys).map(|(e, id)| (&mut e.does, format!("events.{id}"))))
+        {
+            for effect in does {
+                effect.resolve(&kinds, &weapons).map_err(|why| format!("{id}: {why}"))?;
+            }
+        }
+        const REST: [&str; 6] = ["match", "map", "troops", "gold", "players", "terrain"];
         if let Some(unknown) = table.keys().find(|k| !REST.contains(&k.as_str())) {
-            let known = [&REST[..], &["buildings", "ships", "nukes", "actions"]].concat().join(", ");
+            let known =
+                [&REST[..], &["buildings", "ships", "nukes", "actions", "events"]].concat().join(", ");
             return Err(format!("unknown table `{unknown}`, expected one of {known}"));
         }
         let mut rules: Self = table.try_into().map_err(|e| plain(&e))?;
         (rules.buildings, rules.ships, rules.nukes, rules.actions) = (buildings, ships, nukes, actions);
+        rules.events = events;
 
         for (i, b) in rules.buildings.iter_mut().enumerate() {
             b.priced = vec![Kind(i as u8)];
@@ -633,6 +675,10 @@ impl Rules {
         for (a, id) in rules.actions.iter().zip(&action_keys) {
             a.check().map_err(|why| format!("actions.{id}: {why}"))?;
         }
+        for (e, id) in rules.events.iter().zip(&event_keys) {
+            e.check().map_err(|why| format!("events.{id}: {why}"))?;
+        }
+        rules.ids = Ids { buildings: kinds, ships: ship_keys, nukes: weapons, actions: action_keys };
         Ok(rules)
     }
 
@@ -646,6 +692,14 @@ impl Rules {
         within(self.game.building_gap, 10, 100, "match.building_gap")?;
         within(self.game.demolition_seconds, 0.1, 3600.0, "match.demolition_seconds")?;
         within(self.game.boats, 0, 100, "match.boats")?;
+        let map = &self.map;
+        within(map.width, 128, 4096, "map.width")?;
+        within(map.height, 128, 4096, "map.height")?;
+        within(map.width * map.height, 0, MOST_TILES, "map.width times map.height")?;
+        within(map.land, -40, 40, "map.land")?;
+        within(map.continents, 25, 400, "map.continents")?;
+        within(map.nations, 0, 200, "map.nations")?;
+        within(map.tribes, 0, 1000, "map.tribes")?;
         within(self.troops.lost_in_retreat, 0.0, 1.0, "troops.lost_in_retreat")?;
         knows(&self.troops.most, &[Var::Tiles], "troops.most")?;
         knows(&self.troops.growth, &[Var::Tiles, Var::Troops, Var::Most], "troops.growth")?;
@@ -750,18 +804,32 @@ impl NukeRules {
     }
 }
 
+fn effects(does: &[Effect], target: bool, place: bool) -> Result<(), String> {
+    if does.is_empty() || does.len() > 10 {
+        return Err(format!("does has {} effects, but has to have from 1 to 10", does.len()));
+    }
+    does.iter().try_for_each(|e| e.check(target, place))
+}
+
+impl EventRules {
+    fn check(&self) -> Result<(), String> {
+        if self.when == When::Timer {
+            within(self.seconds, 1.0, 36_000.0, "seconds")?;
+        } else if self.seconds != 0.0 {
+            return Err("seconds is only for `when = \"timer\"`".into());
+        }
+        effects(&self.does, self.when.has_target(), self.when.has_place())
+    }
+}
+
 impl ActionRules {
     fn check(&self) -> Result<(), String> {
         words(&self.name, 24, "name")?;
         words(&self.about, 80, "about")?;
         knows(&self.price, &[Var::Used], "price")?;
         within(self.cooldown_seconds, 0.0, 36_000.0, "cooldown_seconds")?;
-        knows(&self.gives.troops, &[Var::Most], "gives.troops")?;
-        within(self.gives.gold, 0, MOST, "gives.gold")?;
-        if self.gives.troops.whole(&[(Var::Most, MOST as f64)]) == 0 && self.gives.gold == 0 {
-            return Err("gives needs troops or gold".into());
-        }
-        Ok(())
+        let aimed = self.aim != Aim::Nothing;
+        effects(&self.does, aimed && self.aim != Aim::Own, aimed)
     }
 
     pub fn cooldown_ticks(&self) -> u32 {

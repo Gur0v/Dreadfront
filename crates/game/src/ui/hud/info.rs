@@ -3,7 +3,6 @@
 use sim::{Order, Role, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME, Tool};
-use crate::ui::look;
 use crate::ui::paint::{
     ALLIED, CENTER, GOLD, HOSTILE, INK, Icon, LEFT, MUTED, OURS, RAISED, RIGHT, SOFT, short, troops,
 };
@@ -16,7 +15,7 @@ const KINDS: usize = 6;
 impl Hud<'_> {
     /// The left and top of a panel at the top in the middle, or as near as the others let it.
     pub(super) fn lane(&self) -> (f64, f64) {
-        let left = 2.0 * GAP + if self.game.leaderboard { self.board() } else { 40.0 };
+        let left = 2.0 * GAP + self.left_side();
         let middle = ((self.w - WIDTH) / 2.0).max(left);
         // The clock is at the right.
         if middle + WIDTH <= self.w - self.clock() - 2.0 * GAP {
@@ -109,9 +108,9 @@ impl Hud<'_> {
             self.deeds(id, x + GAP, top + 72.0 + self.annex());
         }
         let (row, right) = (top + 20.0, x + WIDTH - 16.0);
-        self.block(x + 16.0, row - 6.0, 12.0, 12.0, look::color(world, id));
+        self.block(x + 16.0, row - 6.0, 12.0, 12.0, self.game.looks.color(world, id));
         let ink = if world.allied(id, ME) { ALLIED } else { INK };
-        let name = look::name(world, id, ME);
+        let name = self.game.looks.name(world, id, ME);
         self.strong(&name, 16.0, x + 36.0, row, LEFT, ink);
         let role = match player.role {
             Role::Human => "Player",

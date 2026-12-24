@@ -9,6 +9,15 @@ building_gap = 15
 demolition_seconds = 10.0
 boats = 3                 # each player's troop boats at sea
 
+[map]
+width = 2048
+height = 1024
+land = 0                  # more raises the land, less sinks it
+continents = 100          # how large they are, in percent
+nations = 70
+tribes = 400
+seed = false              # a number makes the same map every time
+
 [troops]
 most = "2 * (1000 * tiles ^ 0.6 + 50_000)"      # before buildings that hold troops
 growth = "(10 + troops ^ 0.73 / 4) * (1 - troops / most)"     # ten times a second

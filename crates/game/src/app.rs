@@ -13,6 +13,7 @@ use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::canvas::Canvas;
 use crate::game::Game;
+use crate::sound::Speaker;
 
 struct Gpu {
     window: Arc<Window>,
@@ -23,6 +24,7 @@ struct Gpu {
 
 pub struct App {
     game: Game,
+    speaker: Speaker,
     gpu: Option<Gpu>,
     /// Whether the cursor is a hand.
     hand: bool,
@@ -34,6 +36,11 @@ impl App {
         let dt = self.last.elapsed();
         self.last = Instant::now();
         self.game.advance(dt.as_secs_f64());
+        for name in std::mem::take(&mut self.game.heard) {
+            if let Some(sound) = self.game.looks.sounds.get(&name).filter(|_| !self.game.muted) {
+                self.speaker.play(&name, sound);
+            }
+        }
         let Some(gpu) = &mut self.gpu else { return };
         let hand = self.game.on_button();
         if hand != self.hand {
@@ -115,7 +122,7 @@ async fn open(event_loop: &ActiveEventLoop) -> Gpu {
 
 impl App {
     pub fn new(game: Game) -> Self {
-        Self { game, gpu: None, hand: false, last: Instant::now() }
+        Self { game, speaker: Speaker::default(), gpu: None, hand: false, last: Instant::now() }
     }
 }
 

@@ -1,4 +1,6 @@
-//! Generates an island map from integer value noise.
+//! Maps: islands from integer value noise, or whatever a picture shows.
+
+use crate::MapRules;
 
 pub fn hash(x: u32, y: u32, seed: u32) -> u32 {
     let mut h = x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca77) ^ seed;
@@ -20,9 +22,9 @@ fn noise(x: u32, y: u32, cell: u32, seed: u32) -> u32 {
 }
 
 /// Continents, with hills on them. About a third of a big map is land.
-pub fn generate(width: u32, height: u32, seed: u32) -> Vec<u32> {
+pub fn generate(width: u32, height: u32, seed: u32, rules: &MapRules) -> Vec<u32> {
     // Small maps get small continents.
-    let scale = (width.min(height) / 4).clamp(48, 256);
+    let scale = (width.min(height) / 4).clamp(48, 256) * rules.continents / 100;
     let mut tiles = Vec::with_capacity((width * height) as usize);
     for y in 0..height {
         for x in 0..width {
@@ -34,11 +36,34 @@ pub fn generate(width: u32, height: u32, seed: u32) -> Vec<u32> {
             let rim = x.min(y).min(width - 1 - x).min(height - 1 - y);
             let sink = 48u32.saturating_sub(rim) * 4;
             // The coast sits at 146: that's where a third of the noise is higher.
-            let h = (sum / 16).saturating_sub(sink + 46);
-            tiles.push(tile::new(h.min(255)));
+            let h = (sum / 16) as i32 - (sink + 46) as i32 + rules.land;
+            tiles.push(tile::new(h.clamp(0, 255) as u32));
         }
     }
     tiles
+}
+
+/// A map from a picture's pixels, as red, green, blue and alpha. Whatever is bluish, see-through or
+/// darker than a quarter is water; from there to white, land gets higher.
+pub fn paint(width: u32, pixels: &[[u8; 4]]) -> Vec<u32> {
+    let height = pixels.len() as u32 / width;
+    (0..width * height)
+        .map(|at| {
+            let (x, y) = (at % width, at / width);
+            // Maps end in water.
+            let rim = x.min(y).min(width - 1 - x).min(height - 1 - y) < 2;
+            let [r, g, b, a] = pixels[at as usize].map(u32::from);
+            let light = (r * 3 + g * 6 + b) / 10;
+            let water = rim || a < 128 || light < 64 || b > r + 10 && b > g + 10;
+            // Plains for the darkest third of the land, mountains for the lightest.
+            tile::new(match light {
+                _ if water => tile::SEA - 1 - (24 + (255 - light.max(64)) / 8).min(60),
+                64..128 => tile::SEA + (light - 64) * (tile::HIGHLAND - tile::SEA) / 64,
+                128..192 => tile::HIGHLAND + (light - 128) * (tile::MOUNTAIN - tile::HIGHLAND) / 64,
+                _ => tile::MOUNTAIN + (light - 192),
+            })
+        })
+        .collect()
 }
 
 /// Flags the water connected to the map's corner as ocean; the rest is lakes.

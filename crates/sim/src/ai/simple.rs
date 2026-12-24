@@ -23,7 +23,7 @@ impl Nerve {
 
 impl World {
     /// A computer player's orders for this tick.
-    pub(crate) fn think(&self, player: u32) -> Vec<Order> {
+    pub fn think(&self, player: u32) -> Vec<Order> {
         let me = &self.players[player as usize];
         if me.role == Role::Human || !me.alive() {
             return Vec::new();

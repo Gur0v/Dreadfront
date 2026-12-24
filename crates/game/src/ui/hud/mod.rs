@@ -5,6 +5,7 @@ mod info;
 mod leaderboard;
 mod messages;
 mod mods;
+mod panels;
 mod screens;
 use sim::TICKS_PER_SECOND;
 use vello::kurbo::{Point, Rect, RoundedRect};
@@ -55,7 +56,8 @@ pub fn draw(p: &mut Painter, game: &Game) {
         tip = hovered.map(|(tool, key, x)| (tool, key, x, top));
     }
     if !spawning {
-        hud.leaderboard();
+        let below = hud.leaderboard();
+        hud.panels(below, top);
         hud.corner();
     }
     if let Some(since) = game.ended {

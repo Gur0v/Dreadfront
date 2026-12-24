@@ -7,17 +7,23 @@ publish.workspace = true
 
 [dependencies]
 bytemuck.workspace = true
+native.workspace = true
 # The default features need fontconfig on Linux, for system fonts the game doesn't use.
 parley = { version = "0.14", default-features = false, features = ["std", "bytemuck"] }
 png = "0.18"
 pollster = "0.4"
+rodio = { version = "0.23", default-features = false, features = ["playback", "hound"] }
 serde.workspace = true
+sha2 = "0.10"
 shaders.workspace = true
 sim.workspace = true
 spirv-std = { version = "0.11", features = ["bytemuck"] }
 tile.workspace = true
 toml.workspace = true
+usvg = { version = "0.51", default-features = false }
 vello = "0.12"
+# Interprets the code of mods. The feature makes it do the same on every machine.
+wasmi = { version = "2", features = ["deterministic"] }
 wgpu = { version = "30", features = ["spirv"] }
 winit = "0.30"
 

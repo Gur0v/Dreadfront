@@ -1,7 +1,9 @@
 # Modding
 
-A mod is a folder with one or two text files in it. It can change the game's numbers, take abilities away, and add
-buildings, ships, nukes and things to buy. You don't have to know how to program.
+A mod is a folder. With text files it can change the game's numbers, add buildings, ships, nukes and things to buy,
+and make things happen in a match. With pictures and sounds it can change how the game looks and sounds, and bring its
+own map. You don't have to know how to program for any of that. If you do, a mod can also bring code, for new ways to
+play.
 
 The game is in pre-alpha, so any new version can break your mods. A mod only works with the version it says it's made
 for.
@@ -11,7 +13,12 @@ for.
 - [Change the rules](#change-the-rules)
 - [Use a formula](#use-a-formula)
 - [Add something new](#add-something-new)
-- [What mods can't do yet](#what-mods-cant-do-yet)
+- [Make things happen](#make-things-happen)
+- [Change the looks and sounds](#change-the-looks-and-sounds)
+- [Make a map](#make-a-map)
+- [Write code](#write-code)
+- [Change everything with native Rust](#change-everything-with-native-rust)
+- [Example mods](#example-mods)
 
 Every setting and its limits are in the [modding reference](modding-reference.md).
 
@@ -59,7 +66,7 @@ This one lets you buy troops. It's also in [`mods/reinforcements`](../mods/reinf
    icon = "swords"
    price = 100_000
    cooldown_seconds = 60
-   gives = { troops = "most / 10" }
+   does = [{ troops = "most / 10" }]
    ```
 
 4. Turn it on on the start screen and start a match.
@@ -150,10 +157,151 @@ The reference has every setting, and an example of a ship and a nuke:
 - [Nukes](modding-reference.md#nukes)
 - [Actions](modding-reference.md#actions), which are things players can buy at any time
 
-## What mods can't do yet
+Nations and tribes only use the base game's buildings, ships and nukes, and no actions. They do play by the numbers you
+change.
 
-- Change how nations behave. They only use the base game's buildings, ships and nukes, and no actions. They do play by
-  the numbers you change.
-- Change how the game looks or sounds, or bring their own icons.
-- Add maps.
-- Run code.
+## Make things happen
+
+What an action does is a list, `does`. Each entry can give troops or gold, boost something for a while, put up a
+building, set off a nuke, put a marker on the map, write a message or play a sound. This one needs a click on someone
+else's land first:
+
+```toml
+[actions.storm]
+name = "Storm"
+about = "Slows someone's growth for 30 seconds"
+icon = "target"
+price = 150_000
+cooldown_seconds = 45
+aim = "enemy"
+does = [
+    { to = "target", boost = { what = "growth", times = 0.5, seconds = 30 } },
+    { to = "target", say = "{self} sent a storm over you" },
+    { mark = { icon = "target", text = "Storm", seconds = 30 } },
+]
+```
+
+The same list also works on its own, when something happens in the match:
+
+```toml
+[events.spoils]
+when = "conquest"
+does = [{ gold = 50_000, say = "You took {target} and their gold" }]
+
+[events.fishing]
+when = "timer"
+seconds = 60
+does = [{ gold = "tiles * 4" }]
+```
+
+See [what an effect can do](modding-reference.md#effects) and [what an event can wait for](modding-reference.md#events).
+
+## Change the looks and sounds
+
+Next to `rules.toml`, make a file called `looks.toml`:
+
+```toml
+[names]
+nations = ["Coral League", "Saltmarsh", "Port Ember"]
+
+[colors]
+water = "#1fa3a8"
+nations = ["#c2410c", "#4d7c0f", "#7e22ce"]
+
+[sounds]
+launch = "horn"
+```
+
+- **Icons** are SVG files in a folder called `icons`. `icons/storm.svg` is the icon `storm`. If the game has an icon
+  with that name, yours replaces it. The game picks the color, so only the shape matters.
+- **Sounds** are WAV files in a folder called `sounds`. `sounds/horn.wav` is the sound `horn`. Players can mute them with
+  `M`.
+
+## Make a map
+
+Put a picture called `map.png` in the folder. Each pixel is a tile. Blue, see-through and very dark pixels are water.
+The rest is land, and the lighter it is, the higher: dark is plains, medium is highland and light is mountains.
+
+If you only want a different world every time, leave the picture out and change the settings in `rules.toml`:
+
+```toml
+[map]
+width = 1536
+height = 768
+land = -20
+nations = 40
+```
+
+## Write code
+
+For what the text files can't do, a mod can have a [WebAssembly](https://webassembly.org) file called `code.wasm`. It can
+read the whole match and change it, show panels with buttons, and end the match with a winner. It can't reach the
+player's files or the internet.
+
+In Rust, use the [`kit`](../kit/src/lib.rs) from this repository. This mod gives everyone gold once a minute and shows a
+panel with a button:
+
+```rust
+use kit::{Mod, Panel};
+
+#[derive(Default)]
+struct Payday {
+    paid: u32,
+}
+
+impl Mod for Payday {
+    fn tick(&mut self) {
+        if kit::tick() % 600 == 0 {
+            self.paid += 1;
+            for player in kit::alive() {
+                kit::give_gold(player.id, 10_000);
+            }
+        }
+        if kit::tick() % 10 == 0 {
+            Panel::new().value("Paydays", &self.paid.to_string()).button(1, "Wave").show(1, "Payday");
+        }
+    }
+
+    fn press(&mut self, player: u32, _button: u32) {
+        kit::say(kit::NOBODY, &format!("{} waves", kit::name(player)));
+    }
+}
+
+kit::play!(Payday);
+```
+
+The person playing is player 1. Copy `Cargo.toml` and `build.sh` from
+[`mods/king-of-the-hill`](../mods/king-of-the-hill), which is a complete example, and run `build.sh`. In other languages,
+use the [functions](modding-reference.md#code) themselves.
+
+If the code crashes or takes too long, the game turns it off and says so, and the match goes on. `kit::log` writes to the
+terminal you started the game from, and so does a crash.
+
+## Change everything with native Rust
+
+A native mod is a Rust library that becomes part of the game. It can do whatever the simulation can, including changing
+how nations think. [`mods/blitz`](../mods/blitz) does that.
+
+It can also do anything else on the player's computer. The game asks before it turns one on, and
+again whenever its file has changed. **Only turn one on if you
+trust whoever made it.**
+
+It has to be built from the same source code and with the same compiler as the game, or the game won't load it. So
+native mods are for people who build the game themselves:
+
+1. Copy `mods/blitz` in your clone of this repository to another folder in `mods`, and change its name in `Cargo.toml`
+   and `build.sh`.
+2. Add it to `members` in the main `Cargo.toml`.
+3. Implement [`sim::Script`](../crates/sim/src/script.rs) and run `build.sh`.
+4. Copy the folder to your mods folder.
+
+A native mod that crashes is turned off like any other, but one that never ends freezes the game.
+
+## Example mods
+
+| Mod | What it shows |
+|---|---|
+| [`reinforcements`](../mods/reinforcements) | An action, in one text file |
+| [`archipelago`](../mods/archipelago) | An aimed action, an event, map settings, names, colors and an icon |
+| [`king-of-the-hill`](../mods/king-of-the-hill) | A new way to win, in WebAssembly, with a panel and a button |
+| [`blitz`](../mods/blitz) | Nations that think differently, in native Rust. Run its `build.sh` first |

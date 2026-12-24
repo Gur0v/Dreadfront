@@ -23,6 +23,8 @@ pub struct Nuke {
     pub path: Vec<(f32, f32)>,
     /// The tick an interceptor hits it.
     pub doomed: Option<u32>,
+    /// Whose interceptor that is.
+    pub shot_by: u32,
     /// One of those a larger one split into.
     pub part: bool,
 }
@@ -171,6 +173,7 @@ impl World {
             launched: self.tick,
             path,
             doomed: None,
+            shot_by: tile::NOBODY,
             part: false,
         });
         self.events.push(Event::Launched { by: player, weapon, at: to });
@@ -184,7 +187,8 @@ impl World {
             if n.doomed.is_some_and(|hit| hit <= self.tick) {
                 let at = n.path[(self.tick - n.launched) as usize - 1];
                 let at = at.1.max(0.0) as u32 * self.width + (at.0.max(0.0) as u32).min(self.width - 1);
-                self.events.push(Event::Intercepted { at: at.min(self.tiles.len() as u32 - 1) });
+                let at = at.min(self.tiles.len() as u32 - 1);
+                self.events.push(Event::Intercepted { at, by: n.shot_by, of: n.player });
                 return false;
             }
             if n.lands() <= self.tick {
@@ -197,13 +201,13 @@ impl World {
         for (player, weapon, to) in landed {
             match self.rules[weapon].split {
                 Some(split) => self.split(player, to, split),
-                None => self.detonate(weapon, to),
+                None => self.detonate(player, weapon, to),
             }
         }
     }
 
     /// Sends the parts of a nuke down on whoever owns the target.
-    fn split(&mut self, player: u32, to: u32, split: Split) {
+    pub(crate) fn split(&mut self, player: u32, to: u32, split: Split) {
         let victim = self.owner(to);
         if victim == tile::NOBODY || victim == player {
             return;
@@ -233,6 +237,7 @@ impl World {
                 launched: self.tick,
                 path,
                 doomed: None,
+                shot_by: tile::NOBODY,
                 part: true,
             });
         }
@@ -286,6 +291,7 @@ impl World {
                 .min_by_key(|s| (s.0, s.1));
             if let Some((hit, sam, to)) = shot {
                 self.nukes[i].doomed = Some(hit);
+                self.nukes[i].shot_by = self.owner(self.buildings[sam].at);
                 let reload = self.tick + self.rules[self.buildings[sam].kind].reload_ticks();
                 *self.buildings[sam].tubes.iter_mut().min().expect("SAMs have tubes") = reload;
                 let from = self.buildings[sam].at;
@@ -294,7 +300,8 @@ impl World {
         }
     }
 
-    fn detonate(&mut self, weapon: Weapon, at: u32) {
+    pub(crate) fn detonate(&mut self, by: u32, weapon: Weapon, at: u32) {
+        let (of, before) = (self.owner(at), self.events.len());
         let rules = &self.rules[weapon];
         let (inner, outer) = (rules.blast.all, rules.blast.half);
         let (kills_share, kills_most) = (rules.kills_share, rules.kills_most);
@@ -343,14 +350,26 @@ impl World {
 
         let (w, reach) = (self.width, outer * outer);
         let far = |t: u32| (t % w).abs_diff(at % w).pow(2) + (t / w).abs_diff(at / w).pow(2) > reach;
+        for (at, of) in self
+            .boats
+            .iter()
+            .map(|b| (b.at(), b.player))
+            .chain(self.warships.iter().map(|s| (s.at, s.player)))
+        {
+            if !far(at) {
+                self.events.push(Event::ShipLost { at, by, of });
+            }
+        }
         self.boats.retain(|b| far(b.at()));
         self.trade.retain(|t| far(t.at()));
         self.warships.retain(|s| far(s.at));
         self.trains.retain(|t| far(t.at()));
         let mut posts = Vec::new();
-        let (rules, tiles, changed) = (&self.rules, &mut self.tiles, &mut self.changed);
+        let (rules, tiles, changed, events) =
+            (&self.rules, &mut self.tiles, &mut self.changed, &mut self.events);
         self.buildings.retain(|b| {
             if !far(b.at) {
+                events.push(Event::BuildingLost { at: b.at, by, of: tile::owner(tiles[b.at as usize]) });
                 tiles[b.at as usize] = tile::with_building(tiles[b.at as usize], 0);
                 changed.push(b.at);
                 posts.extend(rules[b.kind].guards.map(|g| (b.at, g.radius)));
@@ -358,6 +377,12 @@ impl World {
             far(b.at)
         });
         posts.into_iter().for_each(|(at, radius)| self.guard_again(at, radius));
-        self.events.push(Event::Blast { weapon, at });
+        // Those whose land burned went to nobody.
+        for event in &mut self.events[before..] {
+            if let Event::BuildingLost { by: razed, .. } = event {
+                *razed = by;
+            }
+        }
+        self.events.push(Event::Blast { by, of, weapon, at });
     }
 }

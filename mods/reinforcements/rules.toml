@@ -5,4 +5,4 @@ about = "Troops for a tenth of your maximum army"
 icon = "swords"
 price = 100_000
 cooldown_seconds = 60
-gives = { troops = "most / 10" }
+does = [{ troops = "most / 10" }]

@@ -2,6 +2,7 @@
 //! pictures.
 
 mod camera;
+mod examples;
 mod panels;
 mod pictures;
 use sim::{Difficulty, Role, World};

@@ -61,6 +61,7 @@ menu with what you can do at that spot.
 | `Q`, `E` | Zoom |
 | `C` | Go to your land |
 | `Space` | Show who's friend or foe |
+| `M` | Mute the sounds of mods |
 | `P` | Pause |
 | `,` and `.` | Slower, faster |
 | `Esc` | Put away what you picked or opened |

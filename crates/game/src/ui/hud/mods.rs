@@ -39,7 +39,7 @@ impl Hud<'_> {
     }
 
     /// Several lines of a text, broken between words.
-    fn lines(&mut self, text: &str, size: f64, room: f64, most: usize) -> Vec<String> {
+    pub(super) fn lines(&mut self, text: &str, size: f64, room: f64, most: usize) -> Vec<String> {
         let mut lines = vec![String::new()];
         for word in text.split_whitespace() {
             let room_below = lines.len() < most;
@@ -121,6 +121,18 @@ impl Hud<'_> {
 
         // What's under the mouse, or how this works.
         let foot = y + tall - 80.0;
+        if let Some((i, m)) = game.asking.and_then(|i| Some((i, list.get(i)?))) {
+            let name = self.cut(&m.name, 13.0, 200.0);
+            let ask = format!(
+                "{name} is a program that can do anything on your computer that you can. Only turn it on if you trust whoever made it."
+            );
+            for (i, line) in self.lines(&ask, 13.0, right - left, 2).iter().enumerate() {
+                self.text(line, 13.0, left, foot + 4.0 + 20.0 * i as f64, LEFT, WARNING);
+            }
+            self.choice((left, foot + 40.0, 112.0, 28.0), false, "Leave it off", Action::Distrust);
+            self.choice((left + 120.0, foot + 40.0, 112.0, 28.0), false, "I trust it", Action::TrustMod(i));
+            return;
+        }
         let (text, ink) = match about.map(|(i, whole)| (&list[i], whole)) {
             _ if game.mods.error().is_some() => (game.mods.error().unwrap_or_default().to_owned(), HOSTILE),
             // The row says it all.

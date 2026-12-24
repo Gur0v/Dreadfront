@@ -90,30 +90,111 @@ pub enum Order {
         player: u32,
         who: u32,
     },
-    /// Buy an action, by its place in [`Rules::actions`](crate::Rules::actions).
+    /// Buy an action, by its place in [`Rules::actions`](crate::Rules::actions). Those that need
+    /// no aim ignore the tile.
     Act {
         player: u32,
         action: u8,
+        at: u32,
+    },
+    /// Press a button that a mod's code put on a panel.
+    Press {
+        player: u32,
+        /// The mod's place in [`World::scripts`](crate::World::scripts).
+        script: u8,
+        button: u32,
     },
 }
 
 /// Something the players should see or hear about.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
-    Attacked { by: u32, target: u32, troops: u64 },
-    Conquered { winner: u32, loser: u32, gold: u64 },
-    Income { player: u32, at: u32, gold: u64 },
-    Launched { by: u32, weapon: Weapon, at: u32 },
-    Blast { weapon: Weapon, at: u32 },
-    Intercepted { at: u32 },
-    BuildingLost { at: u32 },
-    ShipLost { at: u32 },
-    Asked { from: u32, to: u32 },
-    Allied { a: u32, b: u32 },
-    Refused { by: u32, from: u32 },
-    Betrayed { by: u32, ally: u32 },
-    Expired { a: u32, b: u32 },
-    Gift { from: u32, to: u32, troops: u64, gold: u64 },
-    Targeted { by: u32, who: u32 },
-    Won { player: u32 },
+    Attacked {
+        by: u32,
+        target: u32,
+        troops: u64,
+    },
+    Conquered {
+        winner: u32,
+        loser: u32,
+        gold: u64,
+    },
+    Income {
+        player: u32,
+        at: u32,
+        gold: u64,
+    },
+    Launched {
+        by: u32,
+        weapon: Weapon,
+        at: u32,
+    },
+    Blast {
+        by: u32,
+        /// Whose land it hit.
+        of: u32,
+        weapon: Weapon,
+        at: u32,
+    },
+    /// Whose building shot down whose nuke.
+    Intercepted {
+        at: u32,
+        by: u32,
+        of: u32,
+    },
+    BuildingStarted {
+        by: u32,
+        kind: Kind,
+        at: u32,
+    },
+    /// Razed by whoever took the land or launched the nuke.
+    BuildingLost {
+        at: u32,
+        by: u32,
+        of: u32,
+    },
+    BuildingTaken {
+        at: u32,
+        by: u32,
+        of: u32,
+    },
+    /// A boat or a warship.
+    ShipLost {
+        at: u32,
+        by: u32,
+        of: u32,
+    },
+    Asked {
+        from: u32,
+        to: u32,
+    },
+    Allied {
+        a: u32,
+        b: u32,
+    },
+    Refused {
+        by: u32,
+        from: u32,
+    },
+    Betrayed {
+        by: u32,
+        ally: u32,
+    },
+    Expired {
+        a: u32,
+        b: u32,
+    },
+    Gift {
+        from: u32,
+        to: u32,
+        troops: u64,
+        gold: u64,
+    },
+    Targeted {
+        by: u32,
+        who: u32,
+    },
+    Won {
+        player: u32,
+    },
 }

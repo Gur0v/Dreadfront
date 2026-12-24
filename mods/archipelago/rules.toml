@@ -1,0 +1,27 @@
+# Less land in smaller pieces, and fewer players on it.
+[map]
+width = 1536
+height = 768
+land = -20
+continents = 60
+nations = 40
+tribes = 150
+
+[actions.storm]
+name = "Storm"
+about = "Slows someone's growth and income for 30 seconds"
+icon = "storm"
+price = "150_000 * (used + 1)"
+cooldown_seconds = 45
+aim = "enemy"
+does = [
+    { to = "target", boost = { what = "growth", times = 0.5, seconds = 30 } },
+    { to = "target", boost = { what = "income", times = 0.5, seconds = 30 } },
+    { to = "target", say = "{self} sent a storm over you" },
+    { mark = { icon = "storm", text = "Storm", seconds = 30 } },
+]
+
+[events.fishing]
+when = "timer"
+seconds = 60
+does = [{ gold = "min(tiles, 5000) * 4" }]

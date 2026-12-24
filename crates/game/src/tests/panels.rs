@@ -142,6 +142,7 @@ fn losing_ends_the_match_and_a_new_one_can_start() {
         launched: game.world.tick,
         path: vec![(0.0, 0.0)],
         doomed: None,
+        shot_by: 0,
         part: false,
     });
     game.run(0.3);
@@ -250,7 +251,7 @@ fn modded(count: usize) -> Game {
                 "price = 9\nhealth = 9\ndamage = 9\nreload_seconds = 2\nsight = 9\npatrol = 9\nspeed = 1",
             ),
             ("nukes", "size = 2.2\nprice = 1000\nblast = { all = 12, half = 30, betrayal = 150 }"),
-            ("actions", "price = 1000\ncooldown_seconds = 60\ngives = { troops = 5000 }"),
+            ("actions", "price = 1000\ncooldown_seconds = 60\ndoes = [{ troops = 5000 }]"),
         ] {
             write!(file, "[{section}.new{i}]\nname = 'WWWWWWWWWWWWWWWWWWWWWW{i:02}'\n").expect("a string");
             write!(file, "about = '{}'\nicon = 'coin'\n{rest}\n", "W".repeat(80)).expect("a string");

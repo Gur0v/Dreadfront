@@ -5,7 +5,6 @@ use vello::kurbo::{BezPath, Line, Point};
 use vello::peniko::Color;
 
 use crate::game::{Action, ME, Tool};
-use crate::ui::look;
 use crate::ui::paint::{
     BLACK, CENTER, GOLD, HOSTILE, INK, Icon, LEFT, MUTED, OURS, OURS_AREA, PANEL, RAISED, RIGHT, SOFT, short,
     troops,
@@ -200,7 +199,8 @@ impl Hud<'_> {
     /// Returns the top edge.
     pub(super) fn attacks(&mut self, bottom: f64) -> f64 {
         let world = &self.game.world;
-        let name = |p: u32| if p == tile::NOBODY { "Free land".into() } else { look::name(world, p, ME) };
+        let name =
+            |p: u32| if p == tile::NOBODY { "Free land".into() } else { self.game.looks.name(world, p, ME) };
         struct Row {
             count: String,
             text: String,

@@ -8,6 +8,10 @@ and a pinned nightly for the shaders in `crates/shaders`.
 Each rust-gpu release works with exactly one nightly. When you update rust-gpu, change the nightly in
 `crates/shaders/rust-toolchain.toml` too.
 
+On Linux, sound needs the ALSA headers: `libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on Fedora.
+
+After a change to `kit` or to King of the Hill, run `mods/king-of-the-hill/build.sh` and commit the new `code.wasm`.
+
 ## Installing on Linux
 
 From the project's folder, this adds the game and its icon to the app menu:

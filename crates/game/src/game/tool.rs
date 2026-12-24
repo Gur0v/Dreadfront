@@ -99,7 +99,9 @@ impl Tool {
             Self::Nuke(weapon) => {
                 world.can_nuke(ME, weapon, at).map(|_| (Order::Nuke { player: ME, weapon, at }, at))
             }
-            Self::Act(action) => world.can_act(ME, action).map(|()| (Order::Act { player: ME, action }, at)),
+            Self::Act(action) => {
+                world.can_aim(ME, action, at).map(|()| (Order::Act { player: ME, action, at }, at))
+            }
         }
     }
 }

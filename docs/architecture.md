@@ -1,12 +1,13 @@
 # Architecture
 
-Four crates, each using only the ones above it:
+Five crates, each using only the ones above it:
 
 | Crate | What it is |
 |---|---|
 | `tile` | How one map tile is packed into a `u32`, shared by the CPU and the GPU |
 | `sim` | The rules, without any window or drawing |
 | `shaders` | The map's GPU code in Rust, compiled by [rust-gpu](https://github.com/Rust-GPU/rust-gpu); uses `tile`, not `sim` |
+| `native` | Loads mods that are native libraries, the only place with unsafe code; uses `sim` |
 | `game` | The window, the input and everything you see |
 
 ## Where things are
@@ -21,6 +22,8 @@ In `crates/sim/src`, each file is one topic:
 | `land.rs`, `combat.rs` | Who holds which tile, and how land changes hands |
 | `units.rs`, `rail.rs`, `navy.rs`, `nukes.rs` | Buildings, trains, ships and bombs |
 | `chart.rs` | Finding ways over the sea |
+| `effects.rs` | What mods can make happen: gifts, boosts, blasts, markers, messages and panels |
+| `script.rs` | What a mod's code can hook into, whether it's WebAssembly or native |
 | `diplomacy.rs` | Alliances, gifts, embargoes and opinions |
 | `map.rs` | Making the map |
 | `ai/` | `simple.rs` for tribes and Easy nations, `planner.rs` for the harder ones |
@@ -32,10 +35,15 @@ In `crates/game/src`:
 | `app.rs` | The window and its events |
 | `canvas.rs`, `render.rs` | Drawing a frame: the map first, then everything over it |
 | `mods.rs` | The mods folder: what's in it, what's on and in which order |
+| `content.rs` | What else a mod's folder holds: looks, icons, sounds and a map, all checked once |
+| `code.rs` | Runs WebAssembly mods and gives them their functions |
+| `sound.rs` | Plays the sounds of mods |
 | `game/` | A match as one person plays it: camera, input, tools and event log |
 | `ui/overlay.rs` | What's on the map: buildings, ships, names and front lines |
 | `ui/hud/`, `ui/menu.rs` | The panels, and the round menu |
 | `ui/paint.rs`, `ui/look.rs` | Shapes, text and icons, and each player's name and colors |
+
+`kit` has the functions of WebAssembly mods for Rust, and `mods` the base game's rules and the example mods.
 
 ## A tick
 

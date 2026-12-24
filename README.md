@@ -43,7 +43,7 @@ cd Dreadfront
 cargo run --release
 ```
 
-The first build takes a while because it also builds the shader compiler. I make the game on Linux and haven't tried it
+On Debian and Ubuntu, install `libasound2-dev` first. The first build takes a while because it also builds the shader compiler. I make the game on Linux and haven't tried it
 on Windows or macOS.
 
 Pick a difficulty and click where you want to start. Then click the land next to yours to grow. Everything else is in

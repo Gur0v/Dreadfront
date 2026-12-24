@@ -66,7 +66,7 @@ fn bad_orders_change_nothing() {
             Order::Give { player, to: other, troops: 1, gold: 1 },
             Order::Embargo { player, on: other, stop: true },
             Order::Target { player, who: other },
-            Order::Act { player, action: 0 },
+            Order::Act { player, action: 0, at },
         ]);
     }
     orders.push(Order::Nuke { player: 1, weapon: Weapon::WARHEAD, at: at(200, 60) });

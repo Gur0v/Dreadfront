@@ -1,0 +1,23 @@
+# Build it with ./build.sh.
+[package]
+name = "blitz"
+version = "0.1.0"
+edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[lib]
+# The game loads the first. Cargo only builds it for the test along with the second.
+crate-type = ["cdylib", "rlib"]
+test = false
+doc = false
+
+[dependencies]
+sim = { path = "../../crates/sim" }
+tile = { path = "../../crates/tile" }
+
+[dev-dependencies]
+native = { path = "../../crates/native" }
+
+# Not the workspace's lints: `native_mod!` needs unsafe code.
+[lints]

@@ -1,0 +1,8 @@
+[names]
+nations = ["Coral League", "Saltmarsh", "Port Ember", "The Lagoons", "Tidewatch", "Palmyra", "Free Keys"]
+
+[colors]
+water = "#1fa3a8"
+shore = "#f2dfae"
+plains = "#7fc46b"
+highland = "#c9b071"

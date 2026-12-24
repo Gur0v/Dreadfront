@@ -2,19 +2,34 @@
 
 use std::collections::HashMap;
 use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use native::Native;
 use serde::{Deserialize, Serialize};
-use sim::{Rules, Stack};
+use sim::{Rules, Script, Stack};
 use toml::{Table, Value};
+
+use crate::code::Code;
+use crate::content::{Content, Files};
+use crate::ui::look::Looks;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MOST_MODS: usize = 64;
+/// Of a text file.
 const MOST_BYTES: u64 = 256 * 1024;
+/// Of a picture, a sound or code.
+const MOST_DATA: u64 = 16 * 1024 * 1024;
+/// Of a library.
+const MOST_LIBRARY: u64 = 64 * 1024 * 1024;
+/// Icons, and also sounds.
+const MOST_FILES: usize = 200;
+/// All that a mod can have.
+const MOST_IN_ALL: usize = 64 * 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct Mod {
     /// Its folder's name.
     pub id: String,
@@ -27,8 +42,31 @@ pub struct Mod {
     pub error: Option<String>,
     /// Settings it replaces that a mod above it had changed too.
     pub clashes: Vec<String>,
-    /// Its rules as written, or why it can't be on, whatever the other mods are.
-    file: Result<String, String>,
+    /// What's in it, or why it can't be on, whatever the other mods are.
+    file: Result<Rc<Content>, String>,
+    /// Changes with its files.
+    stamp: u64,
+    /// Its library, if it's a program of its own.
+    native: Option<Rc<[u8]>>,
+    /// The player said that they trust that program.
+    trusted: bool,
+}
+
+impl Mod {
+    pub fn needs_trust(&self) -> bool {
+        self.native.is_some() && !self.trusted
+    }
+
+    /// All that shows whether anything about it changed.
+    fn key(&self) -> (&str, u64, bool, &Option<String>, &[String]) {
+        (&self.id, self.stamp, self.on, &self.error, &self.clashes)
+    }
+}
+
+/// Where a mod's code comes from.
+enum Source {
+    Code(Code),
+    Native(Native),
 }
 
 /// `mod.toml`
@@ -52,6 +90,9 @@ struct Saved {
 struct Choice {
     id: String,
     on: bool,
+    /// The print of the library that the player trusts. Any other has to be trusted anew.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trusted: Option<String>,
 }
 
 pub struct Mods {
@@ -61,6 +102,12 @@ pub struct Mods {
     /// even if it couldn't be saved.
     saved: Saved,
     rules: Rc<Rules>,
+    looks: Rc<Looks>,
+    map: Option<(u32, Rc<[u32]>)>,
+    /// The code of the mods that are on, by their names.
+    sources: Vec<(String, Source)>,
+    /// The libraries that are loaded, until the game ends.
+    loaded: Vec<(Rc<[u8]>, Native)>,
     error: Option<String>,
     /// What went wrong with reading or saving the choice, until the player changes something.
     choice_error: Option<String>,
@@ -74,6 +121,10 @@ impl Mods {
             folder,
             saved: Saved::default(),
             rules: Rules::base(),
+            looks: Rc::default(),
+            map: None,
+            sources: Vec::new(),
+            loaded: Vec::new(),
             error: None,
             choice_error: None,
         };
@@ -107,7 +158,7 @@ impl Mods {
     /// Reads the folder again. Whether anything changed.
     pub fn refresh(&mut self) -> bool {
         self.error = None;
-        let mut list = match self.folder.as_deref().map(find) {
+        let mut list = match self.folder.as_deref().map(|folder| find(folder, &self.list)) {
             Some(Ok(list)) => list,
             Some(Err(why)) => {
                 self.error = Some(format!("Can't read the mods folder: {why}"));
@@ -122,17 +173,29 @@ impl Mods {
         let place = |m: &Mod| self.saved.mods.iter().position(|c| c.id == m.id);
         list.sort_by_cached_key(|m| place(m).unwrap_or(usize::MAX));
         for m in &mut list {
-            m.on = m.file.is_ok() && place(m).is_some_and(|i| self.saved.mods[i].on);
+            let choice = place(m).map(|i| &self.saved.mods[i]);
+            let print = m.native.as_deref().map(print);
+            m.trusted = print.is_some() && choice.is_some_and(|c| c.trusted == print);
+            // One that has become a program since then has to be trusted first.
+            m.on = m.file.is_ok() && choice.is_some_and(|c| c.on) && !m.needs_trust();
         }
         let before = std::mem::replace(&mut self.list, list);
         self.check();
-        before != self.list
+        !before.iter().map(Mod::key).eq(self.list.iter().map(Mod::key))
     }
 
     pub fn switch(&mut self, id: &str, on: bool) {
-        if let Some(m) = self.list.iter_mut().find(|m| m.id == id && m.file.is_ok()) {
+        if let Some(m) = self.list.iter_mut().find(|m| m.id == id && m.file.is_ok() && !m.needs_trust()) {
             m.on = on;
             self.changed();
+        }
+    }
+
+    /// Turns a mod on that's a program of its own.
+    pub fn trust(&mut self, id: &str) {
+        if let Some(m) = self.list.iter_mut().find(|m| m.id == id) {
+            m.trusted = true;
+            self.switch(id, true);
         }
     }
 
@@ -149,6 +212,27 @@ impl Mods {
         self.rules.clone()
     }
 
+    pub fn looks(&self) -> Rc<Looks> {
+        self.looks.clone()
+    }
+
+    /// A map from a picture: its width and tiles.
+    pub fn map(&self) -> Option<&(u32, Rc<[u32]>)> {
+        self.map.as_ref()
+    }
+
+    /// The code of the mods that are on, all anew for a match.
+    pub fn scripts(&self) -> Vec<Option<Box<dyn Script>>> {
+        let script = |(name, source): &(String, Source)| {
+            let script = match source {
+                Source::Code(code) => code.script(name),
+                Source::Native(native) => native.script(),
+            };
+            Some(script.unwrap_or_else(|why| Box::new(Broken(name.clone(), why))))
+        };
+        self.sources.iter().map(script).collect()
+    }
+
     pub fn error(&self) -> Option<&str> {
         self.choice_error.as_deref().or(self.error.as_deref())
     }
@@ -157,10 +241,22 @@ impl Mods {
         // Mods that can't be read right now, or aren't there, come back as they were.
         let old = std::mem::take(&mut self.saved.mods);
         let was_on = |id: &str| old.iter().any(|c| c.id == id && c.on);
-        let choice = |m: &Mod| Choice { id: m.id.clone(), on: m.on || m.file.is_err() && was_on(&m.id) };
+        let choice = |m: &Mod| Choice {
+            id: m.id.clone(),
+            on: m.on || m.file.is_err() && was_on(&m.id),
+            trusted: m.native.as_deref().filter(|_| m.trusted).map(print),
+        };
         self.saved.mods = self.list.iter().map(choice).collect();
-        let gone = |c: &Choice| self.list.iter().all(|m| m.id != c.id);
-        self.saved.mods.extend(old.into_iter().filter(gone));
+        // Those that are gone stay behind the one they came after.
+        let mut before: Option<String> = None;
+        for c in old {
+            let id = c.id.clone();
+            if self.list.iter().all(|m| m.id != id) {
+                let after = self.saved.mods.iter().position(|s| Some(&s.id) == before.as_ref());
+                self.saved.mods.insert(after.map_or(0, |i| i + 1), c);
+            }
+            before = Some(id);
+        }
         self.check();
         self.choice_error = self.save().err().map(|why| format!("Can't save which mods are on: {why}"));
     }
@@ -183,17 +279,19 @@ impl Mods {
         // Which mods changed each setting so far.
         let mut changed = HashMap::<String, Vec<usize>>::new();
         self.rules = Rules::base();
+        (self.map, self.sources) = (None, Vec::new());
+        let mut looks = Looks::default();
         for (i, m) in self.list.iter_mut().enumerate() {
             m.clashes.clear();
             let file = match &m.file {
-                Ok(file) => file,
+                Ok(file) => file.clone(),
                 Err(why) => {
                     m.error = Some(why.clone());
                     continue;
                 }
             };
             let mut with = if m.on { stack.clone() } else { Stack::default() };
-            let tried = with.add(file).and_then(|replaced| Ok((replaced, with.rules()?)));
+            let tried = with.add(&file.rules).and_then(|replaced| Ok((replaced, with.rules()?)));
             let (replaced, rules) = match tried {
                 Ok(works) => works,
                 Err(why) => {
@@ -205,15 +303,53 @@ impl Mods {
             if !m.on {
                 continue;
             }
+            if let Some(bytes) = &m.native {
+                let loaded = self.loaded.iter().find(|l| l.0 == *bytes).map(|l| l.1);
+                let folder = self.folder.as_deref().unwrap_or(Path::new("")).join(&m.id);
+                match loaded.map_or_else(|| Native::load(bytes, &folder), Ok) {
+                    Ok(native) => {
+                        if loaded.is_none() {
+                            self.loaded.push((bytes.clone(), native));
+                        }
+                        self.sources.push((m.name.clone(), Source::Native(native)));
+                    }
+                    Err(why) => {
+                        m.error = Some(clean(&why, 300));
+                        continue;
+                    }
+                }
+            }
+            if let Some(code) = &file.code {
+                self.sources.push((m.name.clone(), Source::Code(code.clone())));
+            }
+            looks.add(&file);
+            self.map = file.map.clone().or(self.map.take());
             (stack, self.rules) = (with, rules.into());
+            let keys = file.keys();
+            let replaced = replaced.into_iter().chain(keys.iter().cloned());
             for setting in replaced {
                 if let Some(by) = changed.get(&setting) {
                     let by: Vec<_> = by.iter().map(|&i| &*names[i]).collect();
                     m.clashes.push(format!("Replaces {} from {}", clean(&setting, 100), by.join(", ")));
                 }
             }
-            note(&file.parse().expect("it was just added"), "", i, &mut changed);
+            note(&file.rules.parse().expect("it was just added"), "", i, &mut changed);
+            keys.into_iter().for_each(|key| changed.entry(key).or_default().push(i));
         }
+        self.looks = looks.into();
+    }
+}
+
+/// Stands in for code that didn't start, so that the player hears why.
+struct Broken(String, String);
+
+impl Script for Broken {
+    fn name(&self) -> &str {
+        &self.0
+    }
+
+    fn start(&mut self, _: &mut sim::World) -> Result<(), String> {
+        Err(self.1.clone())
     }
 }
 
@@ -241,8 +377,9 @@ fn usual_folder() -> Option<PathBuf> {
     data.map(|data| data.join("dreadfront").join("mods"))
 }
 
-/// Every mod in the folder, by name. One more than fit at most.
-fn find(folder: &Path) -> Result<Vec<Mod>, String> {
+/// Every mod in the folder, by name. One more than fit at most. What hasn't changed since `before`
+/// isn't worked through again.
+fn find(folder: &Path, before: &[Mod]) -> Result<Vec<Mod>, String> {
     let entries = match fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -262,11 +399,13 @@ fn find(folder: &Path) -> Result<Vec<Mod>, String> {
     // Only odd names can be the same once cleaned.
     folders.dedup_by(|a, b| a.0 == b.0);
     folders.truncate(MOST_MODS + 1);
-    Ok(folders.into_iter().map(|(id, odd, path)| load(id, odd, &path)).collect())
+    Ok(folders.into_iter().map(|(id, odd, path)| load(id, odd, &path, before)).collect())
 }
 
-fn load(id: String, odd: bool, folder: &Path) -> Mod {
+fn load(id: String, odd: bool, folder: &Path, before: &[Mod]) -> Mod {
+    let mut hash = DefaultHasher::new();
     let label = read(&folder.join("mod.toml")).and_then(|text| {
+        text.hash(&mut hash);
         let text = text.ok_or("There's no mod.toml in its folder")?;
         toml::from_str::<Label>(&text).map_err(|e| format!("mod.toml: {}", one_line(&e.to_string())))
     });
@@ -278,7 +417,10 @@ fn load(id: String, odd: bool, folder: &Path) -> Mod {
         on: false,
         error: None,
         clashes: Vec::new(),
-        file: Ok(String::new()),
+        file: Err(String::new()),
+        stamp: 0,
+        native: None,
+        trusted: false,
     };
     loaded.file = label.and_then(|label| {
         let name = clean(&label.name, 40);
@@ -292,13 +434,72 @@ fn load(id: String, odd: bool, folder: &Path) -> Mod {
         if label.game != VERSION {
             return Err(format!("Made for Dreadfront {}, but this is {VERSION}", clean(&label.game, 20)));
         }
-        Ok(read(&folder.join("rules.toml"))?.unwrap_or_default())
+        loaded.native = library(folder, &mut hash)?;
+        let files = files(folder)?;
+        files.hash(&mut hash);
+        let same = before.iter().find(|m| m.id == loaded.id && m.stamp == hash.finish());
+        same.map_or_else(|| Content::read(&files).map(Rc::new).map_err(|e| one_line(&e)), |m| m.file.clone())
     });
+    if let Err(why) = &loaded.file {
+        why.hash(&mut hash);
+    }
+    loaded.stamp = hash.finish();
     loaded
 }
 
+/// Tells one library from another.
+fn print(library: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(library).iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().concat()
+}
+
+/// The mod's library for this system.
+fn library(folder: &Path, hash: &mut DefaultHasher) -> Result<Option<Rc<[u8]>>, String> {
+    if let Some(library) = bytes(&folder.join(Native::file()), MOST_LIBRARY)? {
+        library.hash(hash);
+        return Ok(Some(library.into()));
+    }
+    let others = ["so", "dll", "dylib"].iter().any(|end| folder.join(format!("native.{end}")).exists());
+    if others { Err(format!("Not made for this system: it has no {}", Native::file())) } else { Ok(None) }
+}
+
+/// Everything in a mod's folder that the game knows.
+fn files(folder: &Path) -> Result<Files, String> {
+    let mut paths = Vec::new();
+    for (name, most) in [
+        ("rules.toml", MOST_BYTES),
+        ("looks.toml", MOST_BYTES),
+        ("map.png", MOST_DATA),
+        ("code.wasm", MOST_DATA),
+        ("code.wat", MOST_DATA),
+    ] {
+        paths.push((name.to_owned(), most));
+    }
+    for (inner, ends) in [("icons", &["svg"][..]), ("sounds", &["wav"])] {
+        let Ok(entries) = fs::read_dir(folder.join(inner)) else { continue };
+        let names = entries.flatten().filter_map(|e| e.file_name().into_string().ok());
+        let known = |name: &String| ends.iter().any(|end| name.ends_with(&format!(".{end}")));
+        let mut names: Vec<_> = names.filter(known).take(MOST_FILES + 1).collect();
+        if names.len() > MOST_FILES {
+            return Err(format!("There are more than {MOST_FILES} files in {inner}"));
+        }
+        names.sort();
+        paths.extend(names.into_iter().map(|name| (format!("{inner}/{name}"), MOST_DATA)));
+    }
+    let (mut files, mut size) = (Files::new(), 0);
+    for (name, most) in paths {
+        let Some(bytes) = bytes(&folder.join(&name), most)? else { continue };
+        size += bytes.len();
+        if size > MOST_IN_ALL {
+            return Err(format!("Its files are larger than {} MB together", MOST_IN_ALL / 1024 / 1024));
+        }
+        files.insert(name, bytes);
+    }
+    Ok(files)
+}
+
 /// What's in a file, if there is one. Anything but a plain file could hang the game.
-fn read(path: &Path) -> Result<Option<String>, String> {
+fn bytes(path: &Path, most: u64) -> Result<Option<Vec<u8>>, String> {
     let name = path.file_name().unwrap_or_default().display();
     let unreadable = |e| format!("{name} can't be read: {e}");
     match fs::symlink_metadata(path) {
@@ -308,11 +509,16 @@ fn read(path: &Path) -> Result<Option<String>, String> {
         Err(e) => return Err(unreadable(e)),
     }
     let mut bytes = Vec::new();
-    File::open(path).and_then(|f| f.take(MOST_BYTES + 1).read_to_end(&mut bytes)).map_err(unreadable)?;
-    if bytes.len() as u64 > MOST_BYTES {
-        return Err(format!("{name} is larger than {} KB", MOST_BYTES / 1024));
+    File::open(path).and_then(|f| f.take(most + 1).read_to_end(&mut bytes)).map_err(unreadable)?;
+    if bytes.len() as u64 > most {
+        return Err(format!("{name} is larger than {} KB", most / 1024));
     }
-    String::from_utf8(bytes).map(Some).map_err(|_| format!("{name} isn't UTF-8 text"))
+    Ok(Some(bytes))
+}
+
+fn read(path: &Path) -> Result<Option<String>, String> {
+    let text = bytes(path, MOST_BYTES)?.map(String::from_utf8).transpose();
+    text.map_err(|_| format!("{} isn't UTF-8 text", path.file_name().unwrap_or_default().display()))
 }
 
 /// One line without control characters, cut to a length.
@@ -349,6 +555,31 @@ pub mod tests {
             let label = format!("name = 'The {id}'\ngame = '{VERSION}'");
             fs::write(self.0.join(id).join("mod.toml"), label).unwrap();
             fs::write(self.0.join(id).join("rules.toml"), rules).unwrap();
+        }
+
+        /// Puts a file into a mod's folder.
+        pub fn put(&self, path: &str, bytes: impl AsRef<[u8]>) {
+            let path = self.0.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+
+        /// A folder with one of the example mods in it, which is on.
+        pub fn example(id: &str) -> (Self, Mods) {
+            let folder = Self::new(id);
+            let mut open = vec![PathBuf::from(id)];
+            while let Some(path) = open.pop() {
+                let from = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods")).join(&path);
+                if from.is_dir() {
+                    open.extend(from.read_dir().unwrap().map(|f| path.join(f.unwrap().file_name())));
+                } else {
+                    folder.put(path.to_str().unwrap(), fs::read(from).unwrap());
+                }
+            }
+            let mut mods = folder.open();
+            mods.switch(id, true);
+            assert_eq!((mods.list[0].on, &mods.list[0].error), (true, &None));
+            (folder, mods)
         }
 
         pub fn open(&self) -> Mods {
@@ -488,6 +719,15 @@ pub mod tests {
             assert_eq!(win_share(&folder.open()), 75);
         }
 
+        // One that was gone while others were switched comes back where it was.
+        mods.refresh();
+        let order = ids(&mods).join(" ");
+        fs::rename(folder.0.join("a"), folder.0.join(".a")).unwrap();
+        mods.refresh();
+        mods.switch("b", true);
+        fs::rename(folder.0.join(".a"), folder.0.join("a")).unwrap();
+        assert_eq!(ids(&folder.open()).join(" "), order);
+
         fs::write(folder.0.join("mods.toml"), "mods = 3").unwrap();
         let mut mods = folder.open();
         mods.refresh();
@@ -508,9 +748,9 @@ pub mod tests {
     #[test]
     fn the_example_works() {
         let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/reinforcements");
-        let example = load("reinforcements".into(), false, &example);
+        let example = load("reinforcements".into(), false, &example, &[]);
         let mut stack = Stack::default();
-        stack.add(&example.file.unwrap()).unwrap();
+        stack.add(&example.file.unwrap().rules).unwrap();
         let action = &stack.rules().unwrap().actions[0];
         assert_eq!(action.name, "Reinforcements");
     }

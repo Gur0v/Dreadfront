@@ -1,7 +1,6 @@
 //! Who holds the most land.
 
 use crate::game::{Action, ME};
-use crate::ui::look;
 use crate::ui::paint::{INK, Icon, LEFT, MUTED, RAISED, RIGHT, SOFT, short, troops};
 
 use super::{GAP, Hud};
@@ -12,13 +11,14 @@ impl Hud<'_> {
         if self.w < 960.0 { 252.0 } else { 400.0 }
     }
 
-    pub(super) fn leaderboard(&mut self) {
+    /// Returns where the space below it begins.
+    pub(super) fn leaderboard(&mut self) -> f64 {
         let world = &self.game.world;
         self.panel(GAP, GAP, 40.0, 40.0);
         self.press((GAP + 4.0, GAP + 4.0, 32.0, 32.0), INK, Action::Leaderboard);
         self.icon(Icon::Crown, GAP + 20.0, GAP + 20.0, 9.0, if self.game.leaderboard { INK } else { MUTED });
         if !self.game.leaderboard {
-            return;
+            return 2.0 * GAP + 40.0;
         }
         let mut players: Vec<u32> =
             (1..world.players.len() as u32).filter(|&p| world.players[p as usize].alive()).collect();
@@ -26,7 +26,8 @@ impl Hud<'_> {
         let ranked = players.into_iter().enumerate().filter(|&(rank, p)| rank < 7 || p == ME);
         let rows: Vec<(usize, u32)> = ranked.collect();
         let (left, top, wide) = (GAP, 2.0 * GAP + 40.0, self.board());
-        self.panel(left, top, wide, 28.0 * (rows.len() + 1) as f64 + 2.0 * GAP);
+        let tall = 28.0 * (rows.len() + 1) as f64 + 2.0 * GAP;
+        self.panel(left, top, wide, tall);
         let columns = [(left + 236.0, "Land"), (left + 308.0, "Gold"), (left + 384.0, "Max troops")];
         let columns = columns.into_iter().filter(|c| c.0 < left + wide);
         self.text("Player", 12.0, left + 64.0, top + 22.0, LEFT, MUTED);
@@ -43,8 +44,8 @@ impl Hud<'_> {
             }
             let middle = y + 14.0;
             self.text(&(rank + 1).to_string(), 13.0, left + 36.0, middle, RIGHT, MUTED);
-            self.block(left + 44.0, y + 8.0, 12.0, 12.0, look::color(world, id));
-            let name = look::name(world, id, ME);
+            self.block(left + 44.0, y + 8.0, 12.0, 12.0, self.game.looks.color(world, id));
+            let name = self.game.looks.name(world, id, ME);
             if id == ME {
                 self.strong(&name, 13.0, left + 64.0, middle, LEFT, INK);
             } else {
@@ -58,5 +59,6 @@ impl Hud<'_> {
                 self.text(&value, 13.0, x, middle, RIGHT, if i == 0 { INK } else { SOFT });
             }
         }
+        top + tall + GAP
     }
 }

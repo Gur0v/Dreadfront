@@ -2,13 +2,12 @@
 
 use std::f64::consts::{PI, TAU};
 
-use sim::{Kind, Role, World, arc};
+use sim::{Kind, Role, TRAIN_SPEED, World, arc};
 use spirv_std::glam::Vec2;
 use vello::kurbo::{Affine, BezPath, Circle, Point, Rect, Shape};
 use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
-use crate::ui::look;
 use crate::ui::paint::{
     ALLIED, BLACK, CENTER, GOLD, HOSTILE, INK, Icon, MUTED, OURS, PANEL, Painter, WARNING, WHITE, rgb, short,
     troops,
@@ -29,6 +28,9 @@ fn badge(at: Point, radius: f64, sides: u32) -> BezPath {
     path.close_path();
     path
 }
+
+/// The outlines of trains.
+const TRACK: Color = rgb(0x1c1917);
 
 struct Map<'a> {
     p: &'a mut Painter,
@@ -51,6 +53,7 @@ pub fn draw(p: &mut Painter, game: &Game) {
     map.blasts();
     map.names();
     map.fronts();
+    map.markers();
     map.floats();
     map.ghost();
 }
@@ -99,16 +102,81 @@ impl Map<'_> {
             }
         }
         for train in &self.world.trains {
-            let color = look::dark(self.world, train.player);
-            for car in 0..5usize {
-                let Some(step) = train.step.checked_sub(car * 3) else { break };
-                let at = self.at(train.path[step]);
-                if self.visible(at, 10.0) {
-                    let r = if car == 0 { 1.7 } else { 1.3 } * self.zoom;
-                    self.p.fill(BLACK.with_alpha(0.8), &Circle::new(at, r));
-                    self.p.fill(if car == 0 { WHITE } else { color }, &Circle::new(at, r * 0.7));
+            self.train(train);
+        }
+    }
+
+    /// Where a track is, so many tiles along it.
+    fn along(&self, tiles: &[u32], at: f64) -> Point {
+        let at = at.clamp(0.0, (tiles.len() - 1) as f64);
+        self.at(tiles[at.floor() as usize]).lerp(self.at(tiles[at.ceil() as usize]), at.fract())
+    }
+
+    /// An engine with its cab at the back, and two wagons, seen from above.
+    fn train(&mut self, train: &sim::Train) {
+        const WAGONS: usize = 2;
+        /// Everything below is in tiles before this.
+        const SIZE: f64 = 0.8;
+        /// From the middle of the engine to that of the first wagon, and on to the next.
+        const BEHIND: f64 = 5.05;
+        const APART: f64 = 3.65;
+        const RIM: f64 = 0.24;
+        let along = |at: f64| self.along(&train.path, at);
+        let gone = (train.step as f64 - TRAIN_SPEED * (1.0 - self.game.partial())).max(0.0);
+        if !self.visible(along(gone), 16.0 * self.zoom) {
+            return;
+        }
+        let (body, roof) = {
+            let looks = &self.game.looks;
+            (looks.dark(self.world, train.player), looks.color(self.world, train.player))
+        };
+        let part = |car: Affine, x: std::ops::Range<f64>, half: f64, nose: f64| {
+            let mut path = BezPath::new();
+            path.move_to((x.start, -half));
+            path.line_to((x.end - nose, -half));
+            path.line_to((x.end, -half * (1.0 - nose * 0.65)));
+            path.line_to((x.end, half * (1.0 - nose * 0.65)));
+            path.line_to((x.end - nose, half));
+            path.line_to((x.start, half));
+            path.close_path();
+            path.apply_affine(car);
+            path
+        };
+        // Each car stands on two axles, so that it stays on the track in bends.
+        let size = SIZE * self.zoom;
+        let front = gone + 1.8 * SIZE;
+        let (mut at, mut here, mut way) = (front, along(front), 0.0);
+        let mut axle = |behind: f64| {
+            while way < behind * size {
+                // Those further back are still in the station.
+                if at <= 0.0 {
+                    return None;
                 }
+                at -= 0.25;
+                let next = along(at);
+                way += here.distance(next);
+                here = next;
             }
+            Some(here)
+        };
+        let mut car = |middle: f64, half: f64| {
+            let (front, back) = (axle(1.8 + middle - half)?, axle(1.8 + middle + half)?);
+            let turn = (front - back).atan2();
+            let at = back.midpoint(front).to_vec2();
+            Some(Affine::translate(at) * Affine::rotate(turn) * Affine::scale(size))
+        };
+        let engine = car(0.0, 1.8);
+        let wagons: Vec<_> = (0..WAGONS).map_while(|i| car(BEHIND + APART * i as f64, 1.1)).collect();
+        for wagon in wagons.into_iter().rev() {
+            self.p.fill(TRACK, &part(wagon, -1.6..1.6, 1.05, 0.0));
+            self.p.fill(body, &part(wagon, RIM - 1.6..1.6 - RIM, 1.05 - RIM, 0.0));
+        }
+        if let Some(engine) = engine {
+            self.p.fill(TRACK, &part(engine, -1.2..3.0, 1.0, 0.9));
+            self.p.fill(body, &part(engine, RIM - 1.2..3.0 - RIM, 1.0 - RIM, 0.75));
+            self.p.fill(TRACK, &part(engine, -2.95..-0.95, 1.3, 0.0));
+            self.p.fill(roof, &part(engine, RIM - 2.95..-0.95 - RIM, 1.3 - RIM, 0.0));
+            self.p.disc(TRACK, engine * Point::new(1.55, 0.0), 0.36 * size);
         }
     }
 
@@ -133,15 +201,15 @@ impl Map<'_> {
             if !past.is_empty() {
                 let mut trail = self.line(past.iter().copied());
                 trail.line_to(self.game.pixel_of(self.game.glide(boat.id, boat.at())));
-                self.p.stroke(width, look::color(self.world, boat.player).with_alpha(0.7), &trail);
+                self.p.stroke(width, self.game.looks.color(self.world, boat.player).with_alpha(0.7), &trail);
             }
         }
         for ship in &self.world.trade {
             let at = self.game.pixel_of(self.game.glide(ship.id, ship.at()));
-            self.ship(at, 5.0, Icon::Boat, look::color(self.world, ship.player));
+            self.ship(at, 5.0, Icon::Boat, self.game.looks.color(self.world, ship.player));
         }
         for boat in &self.world.boats {
-            let color = look::color(self.world, boat.player);
+            let color = self.game.looks.color(self.world, boat.player);
             let at = self.game.pixel_of(self.game.glide(boat.id, boat.at()));
             if boat.player == ME {
                 let mut way = self.line(boat.path.iter().rev().copied());
@@ -177,7 +245,7 @@ impl Map<'_> {
                 at,
                 11.0,
                 Tool::Warship(ship.kind).words(&self.world.rules).2,
-                look::color(self.world, ship.player),
+                self.game.looks.color(self.world, ship.player),
             );
             if picked || self.game.in_my_fight(ship) {
                 let ring = Circle::new(at, (7.0 * self.zoom).max(12.0 * self.s));
@@ -195,7 +263,7 @@ impl Map<'_> {
             }
             // Its rank, in chevrons under the hull.
             for i in 0..ship.stripes {
-                let x = at.x + (i as f64 - (ship.stripes - 1) as f64 / 2.0) * 3.0 * self.zoom;
+                let x = at.x + (i as f64 - (ship.stripes - 1) as f64 / 2.0) * 4.2 * self.zoom;
                 let (y, wide, high) = (at.y + 6.5 * self.zoom, 1.1 * self.zoom, 0.9 * self.zoom);
                 let mut chevron = BezPath::new();
                 chevron.move_to((x - wide, y + high));
@@ -209,12 +277,16 @@ impl Map<'_> {
             let flown = (self.world.tick - shell.fired) as f64 + self.game.partial();
             let t = (flown / (shell.lands - shell.fired) as f64).min(1.0);
             let (from, to) = (self.at(shell.from), self.game.pixel_of(self.game.glide(shell.ship, shell.to)));
-            self.bullet(from.lerp(to, t), (to - from).atan2());
+            self.bullet(
+                from.lerp(to, t),
+                (to - from).atan2(),
+                self.game.looks.color(self.world, shell.player),
+            );
         }
     }
 
-    /// A flat back and a pointed nose, turned the way it flies.
-    fn bullet(&mut self, at: Point, turn: f64) {
+    /// A flat back and a pointed nose, turned the way it flies, in the color of whoever fired it.
+    fn bullet(&mut self, at: Point, turn: f64, color: Color) {
         let size = (0.6 * self.zoom).max(1.2 * self.s);
         let mut path = BezPath::new();
         path.move_to((-1.8, -0.7));
@@ -225,7 +297,7 @@ impl Map<'_> {
         path.close_path();
         path.apply_affine(Affine::translate(at.to_vec2()) * Affine::rotate(turn) * Affine::scale(size));
         self.p.stroke(0.8 * size, BLACK, &path);
-        self.p.fill(GOLD, &path);
+        self.p.fill(color, &path);
     }
 
     /// A bar, its width in tiles.
@@ -291,7 +363,7 @@ impl Map<'_> {
             };
             let ready = b.done <= self.world.tick;
             let color = if ready {
-                look::dark(self.world, owner)
+                self.game.looks.dark(self.world, owner)
             } else if box_ == 0.0 {
                 MUTED
             } else {
@@ -376,7 +448,7 @@ impl Map<'_> {
     fn nukes(&mut self) {
         let partial = self.game.partial();
         for nuke in &self.world.nukes {
-            let color = look::color(self.world, nuke.player);
+            let color = self.game.looks.color(self.world, nuke.player);
             let rules = &self.world.rules[nuke.weapon];
             let part = nuke.part;
             let step = (self.world.tick - nuke.launched) as usize;
@@ -484,14 +556,14 @@ impl Map<'_> {
                 Role::Nation => rgb(0x262626),
                 Role::Tribe => rgb(0x474747),
             };
-            let halo = look::halo(self.world, id);
+            let halo = self.game.looks.halo(self.world, id);
             let width = (size * 0.08).clamp(1.2 * self.s, 3.0 * self.s);
             let line = Some((width, halo));
             if hovered == Some(id) {
                 let glow = Some((width + 3.0 * self.s, WHITE.with_alpha(0.7)));
-                self.p.outlined(&look::name(self.world, id, ME), size, at, CENTER, ink, glow);
+                self.p.outlined(&self.game.looks.name(self.world, id, ME), size, at, CENTER, ink, glow);
             }
-            self.p.outlined(&look::name(self.world, id, ME), size, at, CENTER, ink, line);
+            self.p.outlined(&self.game.looks.name(self.world, id, ME), size, at, CENTER, ink, line);
             let small = (size * 0.6).max(9.0 * self.s);
             let below = (at.x, at.y + size * 0.6 + small * 0.6);
             self.p.outlined(&troops(player.troops), small, below, CENTER, ink, line);
@@ -545,6 +617,23 @@ impl Map<'_> {
         }
     }
 
+    /// What mods put on the map.
+    fn markers(&mut self) {
+        for marker in self.world.markers.iter().filter(|m| [tile::NOBODY, ME].contains(&m.player)) {
+            let (at, s) = (self.at(marker.at), self.s);
+            if !self.visible(at, 200.0 * s) {
+                continue;
+            }
+            self.p.disc(INK, at, 14.0 * s);
+            self.p.disc(PANEL, at, 12.5 * s);
+            self.p.icon(Icon::named(&marker.icon), at, 7.0 * s, INK);
+            if !marker.text.is_empty() {
+                let text = self.game.looks.named(&marker.text, self.world, ME);
+                self.p.tag(&text, 12.0 * s, (at.x, at.y + 26.0 * s), INK, s);
+            }
+        }
+    }
+
     fn floats(&mut self) {
         for f in &self.game.floats {
             let age = self.game.now - f.born;
@@ -587,7 +676,11 @@ impl Map<'_> {
                 rails.max(rules.guards.map_or(0, |g| g.radius)).max(rules.range(1))
             }
             Tool::Nuke(weapon) => self.world.rules[weapon].blast.half,
-            _ => 0,
+            Tool::Act(action) => {
+                let blasts = self.world.rules.actions[action as usize].does.iter().filter_map(|e| e.weapon);
+                blasts.map(|w| self.world.rules[w].blast.half).max().unwrap_or(0)
+            }
+            Tool::Warship(_) => 0,
         };
         let mut paint = color;
         if let Tool::Nuke(weapon) = tool {
@@ -613,7 +706,7 @@ impl Map<'_> {
         }
         let mut low = 18.0 * s;
         if let Tool::Build(kind) = tool {
-            let fill = if ok && !upgrade { look::dark(self.world, ME) } else { color };
+            let fill = if ok && !upgrade { self.game.looks.dark(self.world, ME) } else { color };
             let colors = [fill.with_alpha(0.7), BLACK.with_alpha(0.6), WHITE];
             // As large as it will be, though never just a dot.
             let (r, _) = self.emblem(kind, at, self.box_().max(24.0), colors);

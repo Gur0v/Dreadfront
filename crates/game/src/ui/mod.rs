@@ -12,6 +12,7 @@ use paint::Painter;
 pub fn paint(painter: &mut Painter, game: &mut Game) {
     painter.scene.reset();
     painter.hits.clear();
+    painter.looks = game.looks.clone();
     overlay::draw(painter, game);
     hud::draw(painter, game);
     if let Some(menu) = &game.menu {

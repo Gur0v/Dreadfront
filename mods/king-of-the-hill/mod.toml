@@ -1,0 +1,4 @@
+name = "King of the Hill"
+about = "Hold the hill in the middle of the map for three minutes to win"
+author = "Dreadfront"
+game = "0.1.0"

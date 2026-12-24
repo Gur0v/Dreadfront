@@ -1,7 +1,7 @@
 //! Buildings, and the searches that find ways over the map.
 
 use crate::formula::Var;
-use crate::{BuildingRules, Event, Kind, Role, World, ticks};
+use crate::{BuildingRules, Event, Kind, Role, Stat, World, ticks};
 
 /// Belongs to whoever owns the tile.
 #[derive(Clone, Debug)]
@@ -123,6 +123,11 @@ impl World {
         if self.players[player as usize].gold < self.price(player, kind) {
             return Err("Not enough gold");
         }
+        self.place_for(player, kind, at)
+    }
+
+    /// The same whatever it costs.
+    pub(crate) fn place_for(&self, player: u32, kind: Kind, at: u32) -> Result<u32, &'static str> {
         let (gap, harbor) = (self.rules.game.building_gap, self.rules[kind].harbor);
         let reach = (2 * gap).pow(2);
         let near: Vec<u32> =
@@ -146,8 +151,14 @@ impl World {
         let price = self.price(player, kind);
         let p = &mut self.players[player as usize];
         p.gold -= price;
-        p.levels[kind.index()] += 1;
         p.bought[kind.index()] += 1;
+        self.found(player, kind, at);
+    }
+
+    /// Starts a building on a tile that has room for it.
+    pub(crate) fn found(&mut self, player: u32, kind: Kind, at: u32) {
+        self.players[player as usize].levels[kind.index()] += 1;
+        self.events.push(Event::BuildingStarted { by: player, kind, at });
         self.tiles[at as usize] = tile::with_building(self.tiles[at as usize], kind.on_tile());
         self.changed.push(at);
         let rules = &self.rules[kind];
@@ -302,6 +313,7 @@ impl World {
     }
 
     pub(crate) fn earn(&mut self, player: u32, at: u32, gold: u64) {
+        let gold = (gold as f64 * self.boosted(player, Stat::Income)) as u64;
         self.players[player as usize].gain(gold);
         if self.players[player as usize].role == Role::Human {
             self.events.push(Event::Income { player, at, gold });

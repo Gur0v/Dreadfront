@@ -1,17 +1,20 @@
 //! Drawing shapes, text and icons, and remembering what can be clicked.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride};
 use parley::{
     FontContext, FontFamily, FontWeight, Layout, LayoutContext, PositionedLayoutItem, StyleProperty,
 };
-use vello::kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape, Stroke};
+use vello::kurbo::{Affine, BezPath, Circle, Point, Rect, RoundedRect, Shape as Outline, Stroke};
 use vello::peniko::{Color, Fill};
 use vello::{Glyph, Scene};
 
+use crate::content::Shape;
 use crate::game::Action;
+use crate::ui::look::Looks;
 
 pub const fn rgb(hex: u32) -> Color {
     Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
@@ -89,10 +92,12 @@ pub enum Icon {
     Pause,
     Play,
     Back,
+    /// From a mod.
+    Added(u32),
 }
 
 impl Icon {
-    /// The one the rules call by this name, or a hammer.
+    /// The one the rules call by this name. If no mod has it, a hammer is drawn.
     pub fn named(name: &str) -> Self {
         match name {
             "city" => Self::City,
@@ -120,7 +125,8 @@ impl Icon {
             "pause" => Self::Pause,
             "play" => Self::Play,
             "back" => Self::Back,
-            _ => Self::Build,
+            "build" => Self::Build,
+            _ => Self::added(name),
         }
     }
 
@@ -176,7 +182,7 @@ impl Icon {
             Self::Broken => {
                 "M-.8 -.748L-.139 -.939L.035 -.435L-.226 -.035L.017 .243L-.157 .887L-.574 .557L-.8 .087ZM.035 -.939L.8 -.748L.8 .087L.574 .557L.026 .939L.2 .209L-.035 -.052L.217 -.435Z"
             }
-            Self::Build => {
+            Self::Build | Self::Added(_) => {
                 "M.088 -.998L.801 -.285L.801 .133L.666 .268L-.256 -.654ZM-.016 -.217L.217 .016L-.656 .889L-.889 .656Z"
             }
             Self::Trash => {
@@ -268,19 +274,21 @@ pub struct Painter {
     pub scene: Scene,
     pub hits: Hits,
     text: Text,
-    icons: HashMap<Icon, BezPath>,
+    /// The game's own icons, and those of mods, which come first.
+    icons: HashMap<Icon, Shape>,
+    pub looks: Rc<Looks>,
 }
 
 impl Painter {
-    pub fn fill(&mut self, color: Color, shape: &impl Shape) {
+    pub fn fill(&mut self, color: Color, shape: &impl Outline) {
         self.scene.fill(Fill::NonZero, Affine::IDENTITY, color, None, shape);
     }
 
-    pub fn stroke(&mut self, width: f64, color: Color, shape: &impl Shape) {
+    pub fn stroke(&mut self, width: f64, color: Color, shape: &impl Outline) {
         self.scene.stroke(&Stroke::new(width), Affine::IDENTITY, color, None, shape);
     }
 
-    pub fn dashes(&mut self, width: f64, dash: f64, turn: f64, color: Color, shape: &impl Shape) {
+    pub fn dashes(&mut self, width: f64, dash: f64, turn: f64, color: Color, shape: &impl Outline) {
         let stroke = Stroke::new(width).with_dashes(turn, [dash, dash]);
         self.scene.stroke(&stroke, Affine::IDENTITY, color, None, shape);
     }
@@ -336,15 +344,20 @@ impl Painter {
         color: Color,
         rim: Option<(f64, Color)>,
     ) {
-        let path = self
-            .icons
-            .entry(icon)
-            .or_insert_with(|| BezPath::from_svg(icon.path()).expect("the icons are valid"));
+        let shape = self.looks.icons.get(&icon).unwrap_or_else(|| {
+            let own =
+                |i: Icon| vec![(BezPath::from_svg(i.path()).expect("the icons are valid"), Fill::EvenOdd)];
+            self.icons.entry(icon).or_insert_with(|| own(icon))
+        });
         let transform = Affine::translate(at.into().to_vec2()) * Affine::rotate(turn) * Affine::scale(size);
         if let Some((width, color)) = rim {
-            self.scene.stroke(&Stroke::new(2.0 * width / size), transform, color, None, path);
+            for (path, _) in shape {
+                self.scene.stroke(&Stroke::new(2.0 * width / size), transform, color, None, path);
+            }
         }
-        self.scene.fill(Fill::EvenOdd, transform, color, None, path);
+        for (path, rule) in shape {
+            self.scene.fill(*rule, transform, color, None, path);
+        }
     }
 
     pub fn width(&mut self, text: &str, size: f64) -> f64 {

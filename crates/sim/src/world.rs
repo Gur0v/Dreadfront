@@ -6,8 +6,9 @@ use std::rc::Rc;
 use crate::formula::Var;
 use crate::rules::MOST;
 use crate::{
-    Alliance, Attack, Boat, Building, Difficulty, Event, Interceptor, Nuke, Order, Player, Rail, Request,
-    Role, Rules, Shell, TICKS_PER_SECOND, TradeShip, Train, Warship, chart, map, navy, ticks, units,
+    Alliance, Attack, Boat, Building, Difficulty, Event, Interceptor, Marker, Message, Nuke, Order, Panel,
+    Player, Rail, Request, Role, Rules, Script, Shell, Stat, TICKS_PER_SECOND, TradeShip, Train, Warship,
+    chart, map, navy, ticks, units,
 };
 
 pub struct World {
@@ -45,6 +46,20 @@ pub struct World {
     /// How many tiles are land, and how many of those lie in fallout.
     pub land: u64,
     pub fallout: u64,
+    /// The code of mods, `None` for what failed.
+    pub scripts: Vec<Option<Box<dyn Script>>>,
+    /// The script that's running.
+    pub(crate) running: u8,
+    /// Buttons pressed on their panels this tick: by whom, of which script, and which.
+    pub(crate) presses: Vec<(u32, u8, u32)>,
+    pub panels: Vec<Panel>,
+    pub markers: Vec<Marker>,
+    /// What mods said since the renderer last cleared this.
+    pub messages: Vec<Message>,
+    /// The sounds they played, and for whom.
+    pub sounds: Vec<(u32, String)>,
+    /// Blasts that effects set off this tick.
+    pub(crate) strikes: u32,
     /// When each pair last asked for an alliance.
     pub(crate) asked: BTreeMap<(u32, u32), u32>,
     /// How many of each kind of nuke have been fired.
@@ -54,6 +69,9 @@ pub struct World {
     pub(crate) search: units::Search,
     pub(crate) chart: chart::Chart,
 }
+
+/// A map needs at least this much land.
+const LEAST_LAND: usize = 1000;
 
 impl World {
     /// Computer players start on the map; the match begins once every human has spawned.
@@ -65,7 +83,27 @@ impl World {
         difficulty: Difficulty,
         roles: &[Role],
     ) -> Self {
-        let mut world = Self::on(rules, width, map::generate(width, height, seed), roles);
+        let mut map = rules.map;
+        let mut tiles = map::generate(width, height, seed, &map);
+        // Some settings leave no land to start on.
+        while map.land < 255 && tiles.iter().filter(|&&t| tile::is_land(t)).count() < LEAST_LAND {
+            map.land += 10;
+            tiles = map::generate(width, height, seed, &map);
+        }
+        Self::on_map(rules, width, tiles, seed, difficulty, roles)
+    }
+
+    /// The same on a map that's already there, packed as in the `tile` crate and made by
+    /// [`paint_map`](crate::paint_map) or the like: its rim has to be water.
+    pub fn on_map(
+        rules: Rc<Rules>,
+        width: u32,
+        tiles: Vec<u32>,
+        seed: u32,
+        difficulty: Difficulty,
+        roles: &[Role],
+    ) -> Self {
+        let mut world = Self::on(rules, width, tiles, roles);
         world.difficulty = difficulty;
         world.players.iter_mut().for_each(|p| p.skill = difficulty);
         for (role, gap) in [(Role::Nation, 60), (Role::Tribe, 30)] {
@@ -117,6 +155,14 @@ impl World {
             tick: 0,
             winner: None,
             fallout: 0,
+            scripts: Vec::new(),
+            running: 0,
+            presses: Vec::new(),
+            panels: Vec::new(),
+            markers: Vec::new(),
+            messages: Vec::new(),
+            sounds: Vec::new(),
+            strikes: 0,
             asked: BTreeMap::new(),
             launched: vec![0; rules.nukes.len()],
             ids: 0,
@@ -147,13 +193,22 @@ impl World {
             return;
         }
         self.tick += 1;
+        let before = self.events.len();
         self.count_buildings();
         self.expire();
-        for &order in orders {
+        self.expire_effects();
+        let mut orders = orders.to_vec();
+        self.run_scripts(|script, world, _| {
+            if world.tick == 1 {
+                script.start(world)?;
+            }
+            script.orders(world, &mut orders)
+        });
+        for order in orders {
             self.apply(order);
         }
         for player in 1..self.players.len() as u32 {
-            for order in self.think(player) {
+            for order in self.orders_of(player) {
                 self.apply(order);
             }
         }
@@ -161,6 +216,7 @@ impl World {
             if self.players[player].alive() {
                 let troops = self.grown(player);
                 let pay = self.difficulty.pick(self.rules.role(self.players[player].role).gold_per_second);
+                let pay = (pay as f64 * self.boosted(player as u32, Stat::Income)) as u64;
                 // What doesn't divide by ten is spread over the second.
                 let paid = |ticks: u32| pay * ticks as u64 / TICKS_PER_SECOND as u64;
                 let income = paid(self.tick) - paid(self.tick - 1);
@@ -175,12 +231,28 @@ impl World {
         self.move_warships();
         self.move_trains();
         self.move_nukes();
+        // Just before the rules, so that a timer renews a boost without a gap or both at once.
+        let tick = self.tick;
+        self.players.iter_mut().for_each(|p| p.boosts.retain(|b| tick < b.until));
+        if !self.rules.events.is_empty() || !self.scripts.is_empty() {
+            let happened = self.events[before..].to_vec();
+            self.follow_events(&happened);
+            let happened = self.events[before..].to_vec();
+            let presses = std::mem::take(&mut self.presses);
+            self.run_scripts(|script, world, i| {
+                for &(player, _, button) in presses.iter().filter(|p| p.1 == i) {
+                    script.press(world, player, button)?;
+                }
+                script.tick(world, &happened)
+            });
+        }
         if self.tick.is_multiple_of(TICKS_PER_SECOND) && self.winner.is_none() {
             self.check_winner();
         }
     }
 
-    pub(crate) fn apply(&mut self, order: Order) {
+    /// Carries out an order. Nothing happens if it isn't valid.
+    pub fn apply(&mut self, order: Order) {
         match order {
             Order::Spawn { .. } => {}
             Order::Attack { player, target, troops } => self.attack(player, target, troops),
@@ -199,7 +271,12 @@ impl World {
             Order::Give { player, to, troops, gold } => self.give(player, to, troops, gold),
             Order::Embargo { player, on, stop } => self.embargo(player, on, stop),
             Order::Target { player, who } => self.target(player, who),
-            Order::Act { player, action } => self.act(player, action),
+            Order::Act { player, action, at } => self.act(player, action, at),
+            Order::Press { player, script, button } => {
+                if self.is_player(player) && self.presses.len() < 1000 {
+                    self.presses.push((player, script, button));
+                }
+            }
         }
     }
 
@@ -211,6 +288,7 @@ impl World {
                 max + b.holds_troops as f64 * levels as f64
             });
         let share = self.difficulty.pick(self.rules.role(p.role).most_troops);
+        let share = share * self.boosted(player, Stat::MostTroops);
         (max * share).clamp(1.0, MOST as f64) as u64
     }
 
@@ -221,50 +299,8 @@ impl World {
         let vars = [(Var::Tiles, p.tiles as f64), (Var::Troops, troops), (Var::Most, max)];
         let rate = self.rules.troops.growth.eval(&vars);
         let rate = rate * self.difficulty.pick(self.rules.role(p.role).growth);
+        let rate = rate * self.boosted(player as u32, Stat::Growth);
         (troops + rate).min(max) as u64
-    }
-
-    pub fn action_price(&self, player: u32, action: u8) -> u64 {
-        let used = self.players[player as usize].acted[action as usize].0;
-        self.rules.actions[action as usize].price.whole(&[(Var::Used, used as f64)])
-    }
-
-    /// Ticks until the player can buy the action again.
-    pub fn action_cooldown(&self, player: u32, action: u8) -> u32 {
-        self.players[player as usize].acted[action as usize].1.saturating_sub(self.tick)
-    }
-
-    /// Why the player can't buy an action, if they can't.
-    pub fn can_act(&self, player: u32, action: u8) -> Result<(), &'static str> {
-        let Some(rules) = self.rules.actions.get(action as usize).filter(|_| self.is_player(player)) else {
-            return Err("Not possible");
-        };
-        if self.action_cooldown(player, action) > 0 {
-            return Err("Not ready yet");
-        }
-        let me = &self.players[player as usize];
-        if me.gold < self.action_price(player, action) {
-            return Err("Not enough gold");
-        }
-        if rules.gives.gold == 0 && me.troops >= self.max_troops(player) {
-            return Err("You have no room for more troops");
-        }
-        Ok(())
-    }
-
-    pub(crate) fn act(&mut self, player: u32, action: u8) {
-        if self.can_act(player, action).is_err() {
-            return;
-        }
-        let (price, room) = (self.action_price(player, action), self.max_troops(player));
-        let rules = &self.rules.actions[action as usize];
-        let p = &mut self.players[player as usize];
-        p.gold -= price;
-        p.gain(rules.gives.gold);
-        let troops = rules.gives.troops.whole(&[(Var::Most, room as f64)]);
-        p.troops += troops.min(room.saturating_sub(p.troops));
-        let used = p.acted[action as usize].0;
-        p.acted[action as usize] = (used + 1, self.tick + rules.cooldown_ticks());
     }
 
     pub(crate) fn check_winner(&mut self) {
@@ -274,8 +310,7 @@ impl World {
         let game = &self.rules.game;
         let over = self.tick >= ticks(game.time_limit_minutes * 60.0);
         if share > game.win_share * (self.land - self.fallout) && share > 0 || over {
-            self.winner = Some(first);
-            self.events.push(Event::Won { player: first });
+            self.win(first);
         }
     }
 
@@ -290,6 +325,8 @@ impl World {
         let buildings = self.buildings.iter().flat_map(|b| [b.at as u64, b.level as u64]);
         let nukes = self.nukes.iter().flat_map(|n| [n.to as u64, n.lands() as u64]);
         let trains = self.trains.iter().map(|t| t.at() as u64);
+        let boosts = self.players.iter().flat_map(|p| &p.boosts);
+        let boosts = boosts.flat_map(|b| [b.stat as u64, b.times.to_bits(), b.until as u64]);
         self.tiles
             .iter()
             .map(|&t| t as u64)
@@ -301,6 +338,7 @@ impl World {
             .chain(buildings)
             .chain(nukes)
             .chain(trains)
+            .chain(boosts)
             .fold(0xcbf2_9ce4_8422_2325, |h, v| (h ^ v).wrapping_mul(0x0100_0000_01b3))
     }
 

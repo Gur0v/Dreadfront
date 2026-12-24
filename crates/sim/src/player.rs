@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::Boost;
 use crate::rules::MOST;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,6 +57,8 @@ pub struct Player {
     pub(crate) bought: Vec<u32>,
     /// How often they bought each action, and the tick it's next possible.
     pub(crate) acted: Vec<(u32, u32)>,
+    /// What mods multiply for a while.
+    pub boosts: Vec<Boost>,
     /// The tick being a traitor ends.
     pub traitor_until: u32,
     /// The tick a donation, target or demolition is next possible.

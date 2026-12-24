@@ -123,10 +123,11 @@ impl World {
             if player == tile::NOBODY || self.rules[kind].razed_when_taken {
                 new = tile::with_building(new, 0);
                 self.buildings.retain(|b| b.at != at);
-                self.events.push(Event::BuildingLost { at });
+                self.events.push(Event::BuildingLost { at, by: player, of: loser });
             } else {
                 // Whoever captures a building saves it from being torn down.
                 self.buildings.iter_mut().filter(|b| b.at == at).for_each(|b| b.gone = None);
+                self.events.push(Event::BuildingTaken { at, by: player, of: loser });
             }
         }
         new &= !tile::GUARDED;

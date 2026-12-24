@@ -41,6 +41,7 @@ impl Game {
     }
 
     pub fn view(&self) -> View {
+        let [water, shore, plains, highland, mountain] = self.looks.ground();
         View {
             center: self.center,
             screen: self.screen,
@@ -51,6 +52,11 @@ impl Game {
             relations: self.held.contains(&KeyCode::Space) as u32,
             scale: self.panel_scale() as f32,
             pad: 0,
+            water,
+            shore,
+            plains,
+            highland,
+            mountain,
         }
     }
 

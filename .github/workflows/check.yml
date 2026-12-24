@@ -20,8 +20,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The tests draw real frames; this driver does it without a graphics card.
-      - run: sudo apt-get update && sudo apt-get install --yes mesa-vulkan-drivers
+      # The tests draw real frames; this driver does it without a graphics card. Sounds need ALSA.
+      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:

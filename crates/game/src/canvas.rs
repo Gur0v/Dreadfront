@@ -5,8 +5,8 @@ use vello::{AaConfig, AaSupport, RenderParams, RendererOptions};
 
 use crate::game::{self, Game};
 use crate::render::Renderer;
+use crate::ui::paint;
 use crate::ui::paint::Painter;
-use crate::ui::{look, paint};
 
 /// Draws a match onto any texture view: the map first, then everything Vello paints.
 pub struct Canvas {
@@ -47,7 +47,7 @@ impl Canvas {
         if std::mem::take(&mut game.fresh) || self.map.is_none() {
             self.map = Some(Renderer::new(&self.device, self.format, &game.world));
         }
-        let (view, paints) = (game.view(), look::paints(&game.world, game::ME));
+        let (view, paints) = (game.view(), game.looks.paints(&game.world, game::ME));
         let map = self.map.as_mut().expect("made above");
         map.draw(&self.device, &self.queue, &mut game.world, &view, &paints, dt, to);
 

@@ -5,26 +5,25 @@ mod input;
 mod log;
 mod tool;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 
 use sim::{Difficulty, Order, Role, World};
-use spirv_std::glam::{UVec2, Vec2};
+use spirv_std::glam::Vec2;
 use vello::peniko::Color;
 use winit::keyboard::KeyCode;
 
+use crate::content::Cue;
 use crate::mods::Mods;
-use crate::ui::look::{self, Label};
+use crate::ui::look::{self, Label, Looks};
 use crate::ui::menu::Menu;
-use crate::ui::paint::Hits;
+use crate::ui::paint::{Hits, INK};
 
 pub use input::Action;
 use input::Press;
 use log::{Blast, Float, LogLine};
 pub use tool::Tool;
 
-pub const MAP: UVec2 = UVec2::new(2048, 1024);
 pub const ME: u32 = 1;
-const NATIONS: usize = 70;
-const TRIBES: usize = 400;
 const TICK: f64 = 1.0 / sim::TICKS_PER_SECOND as f64;
 pub const SPEEDS: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
@@ -33,6 +32,12 @@ pub struct Game {
     /// What the map was made from.
     seed: u32,
     pub mods: Mods,
+    pub looks: Rc<Looks>,
+    /// The mod in the list that the player has to say they trust.
+    pub asking: Option<usize>,
+    /// The names of sounds to play.
+    pub heard: Vec<String>,
+    pub muted: bool,
     /// The page of the list of mods that's open.
     pub mod_page: Option<usize>,
     /// Which of the buttons that mods add show, if not all fit.
@@ -99,9 +104,17 @@ pub struct Game {
 
 impl Game {
     pub fn new(mods: Mods, seed: u32, difficulty: Difficulty) -> Self {
-        let roles = [vec![Role::Human], vec![Role::Nation; NATIONS], vec![Role::Tribe; TRIBES]].concat();
-        let world = World::new(mods.rules(), MAP.x, MAP.y, seed, difficulty, &roles);
-        Self { seed, mods, ..Self::with(world) }
+        let rules = mods.rules();
+        let map = rules.map;
+        let roles =
+            [vec![Role::Human], vec![Role::Nation; map.nations], vec![Role::Tribe; map.tribes]].concat();
+        let laid = map.seed.unwrap_or(seed);
+        let mut world = match mods.map() {
+            Some((width, tiles)) => World::on_map(rules, *width, tiles.to_vec(), laid, difficulty, &roles),
+            None => World::new(rules, map.width, map.height, laid, difficulty, &roles),
+        };
+        world.scripts = mods.scripts();
+        Self { seed, looks: mods.looks(), mods, ..Self::with(world) }
     }
 
     pub fn with(world: World) -> Self {
@@ -110,6 +123,10 @@ impl Game {
             world,
             seed: 0,
             mods: Mods::open(None),
+            looks: Rc::default(),
+            asking: None,
+            heard: Vec::new(),
+            muted: false,
             mod_page: None,
             shelf: 0,
             orders: Vec::new(),
@@ -216,7 +233,7 @@ impl Game {
 
         if now >= self.next_labels {
             self.next_labels = now + 3.0;
-            look::place(&self.world, &mut self.labels, ME);
+            look::place_names(&self.looks, &self.world, &mut self.labels, ME);
         }
         self.labels.iter_mut().for_each(|l| l.glide(dt as f32));
         let real = self.me().troops as f64;
@@ -265,6 +282,7 @@ impl Game {
             self.zoom = 8.0;
             self.fly = Some(self.middle_of(self.me().home));
             self.next_labels = 0.0;
+            self.cue(Cue::Start);
         }
         if !self.me().alive() {
             (self.tool, self.menu) = (None, None);
@@ -272,8 +290,17 @@ impl Game {
         let ships = &self.world.warships;
         self.fleet.retain(|id| ships.iter().any(|s| s.id == *id));
         for event in std::mem::take(&mut self.world.events) {
+            self.hear(&event);
             self.notice(event);
         }
+        let mine = |to: u32| [tile::NOBODY, ME].contains(&to);
+        for message in std::mem::take(&mut self.world.messages) {
+            if mine(message.to) {
+                self.write(INK, self.looks.named(&message.text, &self.world, ME));
+            }
+        }
+        let sounds = std::mem::take(&mut self.world.sounds);
+        self.heard.extend(sounds.into_iter().filter(|s| mine(s.0)).map(|s| s.1));
     }
 
     fn restart(&mut self, difficulty: Difficulty) {
@@ -286,9 +313,9 @@ impl Game {
     fn set_up(&mut self, seed: u32, difficulty: Difficulty) {
         let mods = std::mem::replace(&mut self.mods, Mods::open(None));
         let (now, screen, scale, mouse, share) = (self.now, self.screen, self.scale, self.mouse, self.share);
-        let mod_page = self.mod_page;
+        let (mod_page, muted) = (self.mod_page, self.muted);
         let new = Self::new(mods, seed, difficulty);
-        *self = Self { now, born: now, screen, scale, mouse, share, mod_page, ..new };
+        *self = Self { now, born: now, screen, scale, mouse, share, mod_page, muted, ..new };
         self.fit();
     }
 

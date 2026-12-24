@@ -3,6 +3,7 @@
 mod ai;
 mod buildings;
 mod diplomacy;
+mod effects;
 mod land;
 mod nukes;
 mod rules;

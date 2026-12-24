@@ -90,6 +90,8 @@ pub struct Shell {
     pub lands: u32,
     /// Who it's meant for. It never misses.
     pub ship: u32,
+    /// Whose ship fired it.
+    pub player: u32,
     by: u32,
     damage: f64,
 }
@@ -498,6 +500,7 @@ impl World {
                     fired: self.tick,
                     lands,
                     ship: id,
+                    player: ship.player,
                     by: ship.id,
                     damage: power * (1.0 + 0.2 * ship.stripes as f64),
                 });
@@ -573,13 +576,21 @@ impl World {
             }
             let mut worth = 0;
             if let Some(i) = self.boats.iter().position(|b| b.id == s.ship) {
-                self.events.push(Event::ShipLost { at: self.boats[i].at() });
+                self.events.push(Event::ShipLost {
+                    at: self.boats[i].at(),
+                    by: s.player,
+                    of: self.boats[i].player,
+                });
                 self.boats.remove(i);
                 worth = 5;
             } else if let Some(i) = self.warships.iter().position(|w| w.id == s.ship) {
                 self.warships[i].health -= s.damage;
                 if self.warships[i].health <= 0.0 {
-                    self.events.push(Event::ShipLost { at: self.warships[i].at });
+                    self.events.push(Event::ShipLost {
+                        at: self.warships[i].at,
+                        by: s.player,
+                        of: self.warships[i].player,
+                    });
                     self.warships.remove(i);
                     worth = 50;
                 }

@@ -3,7 +3,6 @@
 use sim::{Order, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME};
-use crate::ui::look;
 use crate::ui::paint::{CENTER, HOSTILE, INK, LEFT, MUTED, RIGHT};
 
 use super::{GAP, Hud, RADIUS, WIDTH};
@@ -27,7 +26,7 @@ impl Hud<'_> {
         for &(who, new, left) in offers.iter().take(fit) {
             y -= 80.0;
             self.panel(x, y, wide, 80.0);
-            let name = look::name(world, who, ME);
+            let name = self.game.looks.name(world, who, ME);
             let text = if new {
                 format!("{name} wants an alliance")
             } else {
@@ -62,7 +61,8 @@ impl Hud<'_> {
             }
             y -= 24.0;
             self.panel(x, y, wide, 24.0);
-            self.text(&line.text, 14.0, x + 16.0, y + 12.0, LEFT, line.color);
+            let text = self.cut(&line.text, 14.0, wide - 32.0);
+            self.text(&text, 14.0, x + 16.0, y + 12.0, LEFT, line.color);
             y -= 4.0;
         }
     }

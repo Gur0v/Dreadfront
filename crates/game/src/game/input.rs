@@ -1,6 +1,6 @@
 //! What the mouse and the keys do.
 
-use sim::{Difficulty, Order, Role};
+use sim::{Aim, Difficulty, Order, Role};
 use spirv_std::glam::Vec2;
 use vello::kurbo::Rect;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -41,6 +41,9 @@ pub enum Action {
     ModPage(usize),
     /// Turns a mod on or off, by its place in the list.
     SwitchMod(usize),
+    /// Turns on a mod that's a program of its own, or doesn't.
+    TrustMod(usize),
+    Distrust,
     /// Moves it above the one before.
     RaiseMod(usize),
     NewGame,
@@ -287,14 +290,26 @@ impl Game {
             Action::Speed => self.speed = (self.speed + 1) % SPEEDS.len(),
             Action::Watch => (self.watching, self.ended) = (true, None),
             Action::MoreTools => self.shelf += 1,
-            Action::Mods => self.mod_page = if self.mod_page.is_some() { None } else { Some(0) },
-            Action::CloseMods => self.mod_page = None,
+            Action::Mods => {
+                self.mod_page = if self.mod_page.is_some() { None } else { Some(0) };
+                self.asking = None;
+            }
+            Action::CloseMods => (self.mod_page, self.asking) = (None, None),
             Action::ModPage(page) => self.mod_page = Some(page),
             Action::SwitchMod(i) => {
                 let Some((id, on)) = self.mods.list.get(i).map(|m| (m.id.clone(), m.on)) else { return };
+                if !on && self.mods.list[i].needs_trust() {
+                    return self.asking = Some(i);
+                }
                 self.mods.switch(&id, !on);
                 self.set_up(self.seed, self.world.difficulty);
             }
+            Action::TrustMod(i) => {
+                let Some(id) = self.mods.list.get(i).map(|m| m.id.clone()) else { return };
+                self.mods.trust(&id);
+                self.set_up(self.seed, self.world.difficulty);
+            }
+            Action::Distrust => self.asking = None,
             Action::RaiseMod(i) => {
                 let Some(id) = self.mods.list.get(i).map(|m| m.id.clone()) else { return };
                 self.mods.raise(&id);
@@ -305,14 +320,16 @@ impl Game {
         }
     }
 
-    /// Picks what to place, or puts it back. Actions happen at once.
+    /// Picks what to place, or puts it back. Actions that need no aim happen at once.
     pub(super) fn pick(&mut self, tool: Tool) {
         if let Tool::Act(action) = tool {
             match self.world.can_act(ME, action) {
-                Ok(()) => self.orders.push(Order::Act { player: ME, action }),
-                Err(why) => self.say(why),
+                Ok(()) if self.world.rules.actions[action as usize].aim == Aim::Nothing => {
+                    return self.orders.push(Order::Act { player: ME, action, at: 0 });
+                }
+                Ok(()) => {}
+                Err(why) => return self.say(why),
             }
-            return;
         }
         let ready = self.me().alive() && self.tool != Some(tool);
         self.tool = ready.then_some(tool);
@@ -351,6 +368,7 @@ impl Game {
         match key {
             KeyCode::KeyT => return self.change_share(-10),
             KeyCode::KeyY => return self.change_share(10),
+            KeyCode::KeyM => return self.muted ^= true,
             KeyCode::KeyP => return self.paused ^= true,
             KeyCode::Comma => return self.speed = self.speed.saturating_sub(1),
             KeyCode::Period => return self.speed = (self.speed + 1).min(SPEEDS.len() - 1),
@@ -374,7 +392,9 @@ impl Game {
                 }
                 return;
             }
-            KeyCode::Escape if self.mod_page.is_some() => return self.mod_page = None,
+            KeyCode::Escape if self.mod_page.is_some() => {
+                return (self.mod_page, self.asking) = (None, None);
+            }
             KeyCode::Escape => {
                 // The topmost thing goes first.
                 if self.tool.take().is_none() && self.menu.take().is_none() {

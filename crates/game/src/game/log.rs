@@ -2,9 +2,10 @@
 
 use sim::{Event, Role, Weapon};
 use spirv_std::glam::Vec2;
+use vello::kurbo::Rect;
 use vello::peniko::Color;
 
-use crate::ui::look;
+use crate::content::Cue;
 use crate::ui::paint::{ALLIED, HOSTILE, INK, WARNING, short, troops};
 
 use super::{Game, ME};
@@ -40,8 +41,37 @@ impl Game {
         self.log.truncate(8);
     }
 
+    pub(super) fn cue(&mut self, cue: Cue) {
+        self.heard.extend(self.looks.cues.get(&cue).cloned());
+    }
+
+    /// The sound for something that happened to me, or before my eyes.
+    pub(super) fn hear(&mut self, event: &Event) {
+        let seen = |at: u32| {
+            let at = self.pixel_of(self.middle_of(at));
+            Rect::new(0.0, 0.0, self.screen.x as f64, self.screen.y as f64).contains(at)
+        };
+        let cue = match *event {
+            Event::Attacked { target: ME, by, .. } if self.world.role(by) != Role::Tribe => Cue::Attack,
+            Event::Conquered { winner: ME, .. } => Cue::Conquest,
+            Event::Launched { by, at, .. } if by == ME || self.world.owner(at) == ME => Cue::Launch,
+            Event::Blast { at, .. } if seen(at) => Cue::Blast,
+            Event::Intercepted { at, .. } if seen(at) => Cue::Intercept,
+            Event::ShipLost { by, of, .. } if by == ME || of == ME => Cue::ShipSunk,
+            Event::BuildingLost { of: ME, .. } | Event::BuildingTaken { of: ME, .. } => Cue::BuildingLost,
+            Event::Allied { a, b } if a == ME || b == ME => Cue::Alliance,
+            Event::Betrayed { by, ally } if by == ME || ally == ME => Cue::Betrayal,
+            Event::Gift { to: ME, .. } => Cue::Gift,
+            Event::Won { player: ME } => Cue::Win,
+            Event::Conquered { loser: ME, .. } => Cue::Lose,
+            Event::Won { .. } if self.me().alive() => Cue::Lose,
+            _ => return,
+        };
+        self.cue(cue);
+    }
+
     pub(super) fn notice(&mut self, event: Event) {
-        let name = |p: u32| look::name(&self.world, p, ME);
+        let name = |p: u32| self.looks.name(&self.world, p, ME);
         match event {
             Event::Attacked { by, target: ME, troops: sent } if self.world.role(by) != Role::Tribe => {
                 let text = format!("{} attacks you with {}", name(by), troops(sent));
@@ -66,10 +96,10 @@ impl Game {
                 let text = format!("{} launched {} at you", name(by), self.world.rules[weapon].warning);
                 self.write(HOSTILE, text);
             }
-            Event::Blast { weapon, at } => {
+            Event::Blast { weapon, at, .. } => {
                 self.blasts.push(Blast { at: self.middle_of(at), weapon: Some(weapon), born: self.now });
             }
-            Event::Intercepted { at } | Event::ShipLost { at } | Event::BuildingLost { at } => {
+            Event::Intercepted { at, .. } | Event::ShipLost { at, .. } | Event::BuildingLost { at, .. } => {
                 self.blasts.push(Blast { at: self.middle_of(at), weapon: None, born: self.now });
             }
             Event::Allied { a, b } if a == ME || b == ME => {

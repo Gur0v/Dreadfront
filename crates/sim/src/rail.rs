@@ -8,7 +8,9 @@ use crate::{TICKS_PER_SECOND, World};
 const MIN_RAIL: u32 = 15;
 /// Stations this many stops apart don't need another rail.
 const CLOSE_STOPS: usize = 4;
+/// In tiles for each tick.
 const SPEED: usize = 2;
+pub const TRAIN_SPEED: f64 = SPEED as f64;
 /// The engine and its cars, which slow new trains down when there are many.
 const CARS: usize = 7;
 

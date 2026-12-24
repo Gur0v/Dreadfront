@@ -15,11 +15,12 @@ pub enum Var {
     Tiles,
     Troops,
     Most,
+    Gold,
     Distance,
 }
 
 impl Var {
-    const ALL: [(&'static str, Self); 8] = [
+    const ALL: [(&'static str, Self); 9] = [
         ("owned", Self::Owned),
         ("launched", Self::Launched),
         ("used", Self::Used),
@@ -27,6 +28,7 @@ impl Var {
         ("tiles", Self::Tiles),
         ("troops", Self::Troops),
         ("most", Self::Most),
+        ("gold", Self::Gold),
         ("distance", Self::Distance),
     ];
 }
@@ -81,6 +83,11 @@ impl Formula {
         let expr =
             parser.sum().and_then(|e| if parser.peek().is_none() { Ok(e) } else { Err(parser.unexpected()) });
         expr.map(Self).map_err(|why| format!("{why} in the formula `{text}`"))
+    }
+
+    /// Whether it's anything but a plain 0.
+    pub(crate) const fn is_set(&self) -> bool {
+        !matches!(self.0, Expr::Number(0.0))
     }
 
     /// 0 for what has no value, such as 0 / 0.
@@ -306,7 +313,7 @@ mod tests {
             ("1 +", "missing at the end"),
             ("(1", "missing `)`"),
             ("1 2", "unexpected `2`"),
-            ("gold * 2", "unknown name `gold`"),
+            ("silver * 2", "unknown name `silver`"),
             ("sin(1)", "unknown function `sin`"),
             ("1.2.3", "isn't a number"),
             ("é", "unexpected `é`"),

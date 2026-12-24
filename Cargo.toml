@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "mods/blitz"]
+# WebAssembly, and what it's made with.
+exclude = ["kit", "mods/king-of-the-hill"]
 default-members = ["crates/game"]
 
 [workspace.package]
@@ -11,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 tile = { path = "crates/tile" }
+native = { path = "crates/native" }
 sim = { path = "crates/sim" }
 shaders = { path = "crates/shaders" }
 bytemuck = { version = "1", features = ["derive"] }

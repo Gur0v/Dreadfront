@@ -26,6 +26,11 @@ pub struct View {
     /// Screen pixels for each pixel of the layout.
     pub scale: f32,
     pub pad: u32,
+    pub water: Vec4,
+    pub shore: Vec4,
+    pub plains: Vec4,
+    pub highland: Vec4,
+    pub mountain: Vec4,
 }
 
 /// How to draw a player. Colors are sRGB, like everything here.
@@ -53,22 +58,22 @@ fn hash(x: u32, y: u32) -> f32 {
 
 /// Pale lowlands, sandy hills, white mountains, blue water. `open` is 0 at the edge of the map,
 /// where the sea hides how the land was sunk.
-fn terrain(t: u32, shore: bool, open: f32) -> Vec3 {
+fn terrain(t: u32, shore: bool, open: f32, view: &View) -> Vec3 {
     let height = tile::height(t);
     if !tile::is_land(t) {
         let shallow = (1.0 - (tile::SEA - height) as f32 / 48.0).max(0.0) * open;
-        let ocean = vec3(0.235, 0.475, 0.660).lerp(vec3(0.365, 0.610, 0.765), shallow * shallow);
+        let ocean = view.water.truncate() + vec3(0.130, 0.135, 0.105) * shallow * shallow;
         return if shore { ocean.lerp(Vec3::ONE, 0.3) } else { ocean };
     }
     if shore {
-        vec3(0.800, 0.796, 0.620)
+        view.shore.truncate()
     } else if height < tile::HIGHLAND {
         let up = (height - tile::SEA) as f32 / 255.0;
-        vec3(0.745, 0.863 - up, 0.541)
+        view.plains.truncate() - vec3(0.0, up, 0.0)
     } else if height < tile::MOUNTAIN {
-        vec3(0.863, 0.796, 0.620) + 2.0 * (height - tile::HIGHLAND) as f32 * 0.5 / 255.0
+        view.highland.truncate() + 2.0 * (height - tile::HIGHLAND) as f32 * 0.5 / 255.0
     } else {
-        vec3(0.871, 0.871, 0.871) + ((height - tile::MOUNTAIN) as f32 / 4.0).min(15.0) / 255.0
+        view.mountain.truncate() + ((height - tile::MOUNTAIN) as f32 / 4.0).min(15.0) / 255.0
     }
 }
 
@@ -132,7 +137,7 @@ fn color(world: Vec2, view: &View, tiles: &[u32], paints: &[Paint]) -> Vec3 {
         || tile::is_land(up) != land
         || tile::is_land(down) != land;
     let rim = x.min(y).min(w - 1 - x).min(h - 1 - y) as f32;
-    let mut ground = terrain(here, shore, ((rim - 48.0) / 64.0).clamp(0.0, 1.0));
+    let mut ground = terrain(here, shore, ((rim - 48.0) / 64.0).clamp(0.0, 1.0), view);
     if land {
         ground *= 1.0 + relief(x, y, view, tiles);
     }

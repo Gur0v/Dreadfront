@@ -1,8 +1,11 @@
 mod app;
 mod canvas;
+mod code;
+mod content;
 mod game;
 mod mods;
 mod render;
+mod sound;
 #[cfg(test)]
 mod tests;
 mod ui;

@@ -12,6 +12,11 @@ Every setting a mod can use, and its limits. If you're new to this, start with t
 - [Ships](#ships)
 - [Nukes](#nukes)
 - [Actions](#actions)
+- [Effects](#effects)
+- [Events](#events)
+- [Map](#map)
+- [looks.toml](#lookstoml)
+- [Code](#code)
 - [Files and folders](#files-and-folders)
 
 ## mod.toml
@@ -40,7 +45,7 @@ You can't use the ones in quotes on a setting that isn't there yet. A setting wr
 write `9.0` instead of `9` if someone may want half of it.
 
 `false` works on `guards`, `sends_trains`, `intercepts`, `splits` and `highest_level`, and on abilities that are `true`
-or `false` anyway. It also takes out a whole building, ship, nuke or action that another mod added.
+or `false` anyway. It also takes out a whole building, ship, nuke, action or event that another mod added.
 
 ## Formulas
 
@@ -53,7 +58,7 @@ round down, and `exp(a)`. Each setting knows only its own names:
 | `price` of a ship | `owned`: how many of them the player has |
 | `price` of a nuke | `launched`: how many of them anyone has launched in this match |
 | `price` of an action | `used`: how often the player has bought it |
-| `gives.troops` of an action | `most`: the most troops the player can have |
+| `troops` and `gold` of an [effect](#effects) | About whoever gets them: `troops`, `gold`, `tiles`, and `most`, the most troops they can have |
 | `intercepts.range` | `level`: the building's level |
 | `troops.most` | `tiles`: the player's land |
 | `troops.growth` | `tiles`, `troops`: the player's army, `most`: the most it can be |
@@ -103,12 +108,13 @@ below give no default for a setting, you have to fill it in. All of them have th
 |---|---|
 | `name` | What the game calls it, up to 24 letters |
 | `about` | One line on what it does, up to 80 letters |
-| `icon` | One of the game's own icons, by name |
+| `icon` | An icon by name: the game's own, or one from a mod |
 
 The icons are `city`, `port`, `factory`, `post`, `silo`, `sam`, `warship`, `atom`, `hydrogen`, `mirv`, `missile`,
-`swords`, `boat`, `coin`, `crown`, `target` and `lock`. Any other name shows a hammer.
+`swords`, `boat`, `coin`, `crown`, `target`, `lock`, `info`, `ally`, `broken`, `trash`, `cross`, `pause`, `play`, `back`
+and `build`. Any other name shows a hammer.
 
-There can be 60 buildings, 60 ships, 60 nukes and 60 actions in all, and the base game's count too.
+There can be 60 buildings, 60 ships, 60 nukes, 60 actions and 60 events in all, and the base game's count too.
 
 ## Buildings
 
@@ -208,11 +214,128 @@ complete.
 |---|---|---|
 | `price` | A number or a formula | 0 by default |
 | `cooldown_seconds` | How long until the player can buy it again | 0 to 36,000, 0 by default |
-| `gives` | `troops`, `gold` or both. `troops` can be a formula | At least one above 0 |
+| `aim` | Where the player has to click first: `"spot"` for anywhere, `"own"`, `"enemy"` or `"ally"` for that land | Nowhere by default |
+| `does` | A list of [effects](#effects) | 1 to 10, also for events |
+
+## Effects
+
+Each entry in `does` can have any of these, and they happen in the order of the list:
+
+| Setting | What it does | Limits |
+|---|---|---|
+| `to` | Whom it's for: `"self"`, or `"target"` for the other side | `"self"` by default |
+| `troops`, `gold` | Gives that much, or takes it if it's below 0. A number or a formula | |
+| `boost = { what, times, seconds }` | Multiplies something for a while | `times` 0.01 to 100, `seconds` 0.1 to 36,000 |
+| `build` | Starts a building for free, by its name in the rules, such as `"city"` | Needs a place |
+| `blast` | Sets off a nuke there at once, by its name | Needs a place, 20 in a tick |
+| `mark = { icon, text, seconds }` | Puts a marker on the map that everyone sees | Needs a place, 80 letters, 1 hour |
+| `say` | A line in the log | 80 letters |
+| `sound` | Plays a sound from the folder `sounds` | |
 
 Troops only fill the room there is. The rest is lost.
+
+`boost.what` is one of these. Several boosts multiply each other:
+
+| Name | What it changes |
+|---|---|
+| `growth` | How fast troops grow |
+| `most_troops` | How many troops there's room for |
+| `income` | Gold from land, trade ships and trains |
+| `attack` | How many tiles the same losses take |
+| `defense` | What a tile costs whoever takes it |
+| `speed` | How fast attacks move |
+
+In `say` and `mark.text`, `{self}` and `{target}` are the names of the two.
+
+An action has a place if it has an `aim`, and a target if that's anything but `"own"`.
+
+## Events
+
+```toml
+[events.spoils]
+when = "conquest"
+does = [{ gold = 50_000 }]
+```
+
+| `when` | What happened | `self` | `target` | Has a place |
+|---|---|---|---|---|
+| `start` | The match begins | Each player | | |
+| `timer` | Every so many `seconds`, from 1 to 36,000 | Each player | | |
+| `attack` | Someone attacks | The attacker | The defender | |
+| `conquest` | Someone loses their last land | Who took it, or no one if a nuke did it | Who's out | |
+| `launch` | A nuke starts | Who launched it | Whose land it's for | Yes |
+| `blast` | A nuke hits | Who launched it | Whose land it hits | Yes |
+| `intercept` | A nuke is shot down | Whose SAM it was | Who launched it | Yes |
+| `ship_sunk` | A boat or warship is sunk, also by a nuke | Who sank it | Whose it was | Yes |
+| `building_started` | A building is started | Who builds it | | Yes |
+| `building_lost` | A building is destroyed by an attack or a nuke | Who did it | Whose it was | Yes |
+| `building_taken` | A building changes hands | The new owner | The old one | Yes |
+| `alliance` | Two become allies | One | The other | |
+| `betrayal` | Someone ends an alliance | Who ended it | Their ally | |
+| `gift` | Someone gives troops or gold | Who gave | Who got it | |
+
+If there's no one on the other side, as with a nuke on free land, nothing happens for them. Whoever is out can still get a
+message or hear a sound. What an event does can't set off other events, except through the parts of a nuke that splits:
+they land later, like any others.
+
+## Map
+
+These are in `[map]`. A `map.png` replaces all of them but `nations`, `tribes` and `seed`:
+
+| Setting | What it is | Limits |
+|---|---|---|
+| `width`, `height` | The size in tiles | 128 to 4096, and 4,194,304 tiles in all |
+| `land` | More raises the land, less sinks it. The game raises it if a map would have almost none | -40 to 40 |
+| `continents` | How large they are, in percent | 25 to 400 |
+| `nations`, `tribes` | How many there are | Up to 200 and 1000 |
+| `seed` | A number that makes the same map every time | A new one for each match by default |
+
+A `map.png` has the same limits for its size. The two outermost rows of pixels become water.
+
+## looks.toml
+
+| Setting | What it is |
+|---|---|
+| `names.nations`, `names.tribes` | Lists of names, given out in this order. Up to 24 letters each |
+| `colors.humans`, `colors.nations`, `colors.tribes` | Lists of colors, given out in this order |
+| `colors.water`, `colors.shore`, `colors.plains`, `colors.highland`, `colors.mountain` | The colors of the map |
+| `sounds.*` | Which sound to play when, by its file name without the ending |
+
+Colors are written like `"#1fa3a8"`. The sounds are `start`, `attack`, `conquest`, `launch`, `blast`, `intercept`,
+`ship_sunk`, `building_lost`, `alliance`, `betrayal`, `gift`, `win` and `lose`. They play for what happens to the player,
+and for blasts and interceptions on the screen.
+
+## Code
+
+`code.wasm` exports its `memory` and at least one of these functions:
+
+| Function | When the game calls it |
+|---|---|
+| `start()` | Once, as the match begins |
+| `tick()` | Ten times a second |
+| `event(what, by, target, at)` | After something happened. `at` is -1 if it has no place |
+| `press(player, button)` | A player pressed a button on one of the mod's panels |
+
+What it can call, the numbers of events and lists, and how they work is all in [`kit/src/lib.rs`](../kit/src/lib.rs).
+The functions are in the module `game`. A file called `code.wat`, in the text format of WebAssembly, works too.
+
+- `start` can take 100 million steps, and everything in one tick 5 million together. That's fuel as
+  [wasmi](https://docs.rs/wasmi) counts it, about one for each instruction. Asking the game for a lot costs more.
+- It can use 64 MB of memory.
+- Use `kit::random` for chance. There's no clock and no other source of it, so a match plays out the same way every time.
+- A panel can have 12 lines. The game shows as many panels as fit on the screen.
 
 ## Files and folders
 
 - The game reads up to 64 mods, and skips folders whose names start with a dot.
-- Each file can be up to 256 KB and has to be UTF-8 text.
+- A mod can have 200 icons and sounds, and 64 MB in all.
+
+| File | What it is | Limits |
+|---|---|---|
+| `mod.toml` | Name and version, the only one that has to be there | 256 KB, UTF-8 text |
+| `rules.toml`, `looks.toml` | See above | 256 KB, UTF-8 text |
+| `map.png` | A map | 16 MB |
+| `icons/*.svg` | Icons, without `<use>`, `<marker>`, `<pattern>`, `<mask>`, `<clipPath>`, `<filter>` and text | 64 KB each |
+| `sounds/*.wav` | Sounds | 16 MB and a minute of stereo each, three minutes together |
+| `code.wasm` or `code.wat` | Code | 16 MB |
+| `native.so`, `native.dylib` or `native.dll` | A native mod for Linux, macOS or Windows | 64 MB |

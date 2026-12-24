@@ -8,7 +8,7 @@ fn modded(file: &str) -> Result<Rules, String> {
 }
 
 /// Player 1 has the first island, player 2 the second, and both are rich.
-fn match_with(file: &str) -> World {
+pub fn match_with(file: &str) -> World {
     let mut w = humans();
     w.rules = modded(file).expect("a valid mod").into();
     let rules = w.rules.clone();
@@ -58,7 +58,7 @@ fn mods_merge_into_the_base_game() {
 #[test]
 fn one_mod_can_take_out_what_another_added() {
     let mut stack = Stack::default();
-    stack.add("actions.a = { name = 'A', about = 'A', icon = 'a', gives.gold = 1 }").unwrap();
+    stack.add("actions.a = { name = 'A', about = 'A', icon = 'a', does = [{ gold = 1 }] }").unwrap();
     assert_eq!(stack.rules().unwrap().actions.len(), 1);
     stack.add("actions.a = false").unwrap();
     assert!(stack.rules().unwrap().actions.is_empty());
@@ -91,9 +91,9 @@ fn bad_mods_say_what_is_wrong() {
         ("players.human.start_troops = [1, 2]", "or four: for Easy"),
         ("ships.warship.speed = 50", "ships.warship: speed is 50"),
         ("ships.warship.name = ''", "ships.warship: name has to be"),
-        (&format!("{action} }}"), "actions.x: missing setting `gives`"),
-        (&format!("{action}, gives = {{}} }}"), "gives needs troops or gold"),
-        (&format!("{action}, gives.troops = 'owned' }}"), "gives.troops can't use `owned`"),
+        (&format!("{action} }}"), "actions.x: missing setting `does`"),
+        (&format!("{action}, does = [{{}}] }}"), "an effect that does nothing"),
+        (&format!("{action}, does = [{{ troops = 'owned' }}] }}"), "does.troops can't use `owned`"),
     ] {
         let error = modded(file).unwrap_err();
         assert!(error.contains(why), "{}: {error}", &file[..file.len().min(80)]);
@@ -226,14 +226,14 @@ fn actions_cost_gold_and_take_time() {
         icon = 'city'
         price = '1000 * (used + 1)'
         cooldown_seconds = 2
-        gives = { troops = 100_000 }
+        does = [{ troops = 100_000 }]
         [actions.loan]
         name = 'Loan'
         about = 'Some gold'
         icon = 'city'
-        gives = { gold = 500 }",
+        does = [{ gold = 500 }]",
     );
-    let (gold, draft) = (w.players[1].gold, Order::Act { player: 1, action: 0 });
+    let (gold, draft) = (w.players[1].gold, Order::Act { player: 1, action: 0, at: 0 });
     w.players[1].troops = 50_000;
     w.apply(draft);
     assert_eq!((w.players[1].troops, w.players[1].gold), (150_000, gold - 1000));
@@ -250,7 +250,7 @@ fn actions_cost_gold_and_take_time() {
     w.tick += 20;
     w.players[1].troops = max + 5;
     assert_eq!(w.can_act(1, 0), Err("You have no room for more troops"));
-    w.apply(Order::Act { player: 1, action: 1 });
+    w.apply(Order::Act { player: 1, action: 1, at: 0 });
     assert_eq!((w.players[1].troops, w.players[1].gold), (max + 5, gold - 3000 + 500));
 
     (w.players[1].troops, w.players[1].gold) = (0, 2999);
@@ -265,7 +265,7 @@ fn actions_cost_gold_and_take_time() {
 fn the_example_gives_a_tenth_of_the_maximum() {
     let mut w = match_with(include_str!("../../../../mods/reinforcements/rules.toml"));
     (w.players[1].troops, w.players[1].gold) = (0, 100_000);
-    w.apply(Order::Act { player: 1, action: 0 });
+    w.apply(Order::Act { player: 1, action: 0, at: 0 });
     assert_eq!((w.players[1].troops, w.players[1].gold), (w.max_troops(1) / 10, 0));
     assert_eq!(w.action_cooldown(1, 0), 600);
 }

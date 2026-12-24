@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashSet};
 
 use crate::math::{ln, sigmoid};
-use crate::{Role, World, map};
+use crate::{Role, Stat, World, map};
 use tile::Terrain;
 
 const RETREAT_TICKS: u32 = 20;
@@ -230,10 +230,12 @@ impl World {
         let easy = if t.role == Role::Tribe && p.role != Role::Tribe { 0.7 } else { 1.0 };
         let (hurt, haste) = if self.tick < t.traitor_until { (0.5, 0.8) } else { (1.0, 1.0) };
         let theirs = size_factor(t.tiles, 0.3);
+        // Free land has no boosts.
+        let dear = self.boosted(target, Stat::Defense) / self.boosted(player, Stat::Attack);
         (
-            easy * hurt * 0.463 * size_factor(p.tiles, 0.7) * theirs,
-            easy * hurt * 0.0039,
-            haste / 8.55 * size_factor(p.tiles, 0.73) * theirs,
+            easy * hurt * 0.463 * size_factor(p.tiles, 0.7) * theirs * dear,
+            easy * hurt * 0.0039 * dear,
+            haste / 8.55 * size_factor(p.tiles, 0.73) * theirs / self.boosted(player, Stat::Speed),
         )
     }
 
@@ -252,8 +254,9 @@ impl World {
         }
         if a.target == tile::NOBODY {
             let tribe = self.players[a.player as usize].role == Role::Tribe;
-            let lost = blood / if tribe { 10.0 } else { 5.0 };
-            return (lost, 0.0, (2000.0 * time / a.troops).clamp(5.0, 100.0) / 2.0);
+            let lost = blood / if tribe { 10.0 } else { 5.0 } / self.boosted(a.player, Stat::Attack);
+            let time = (2000.0 * time / a.troops).clamp(5.0, 100.0) / 2.0;
+            return (lost, 0.0, time / self.boosted(a.player, Stat::Speed));
         }
         if let Some((losses, slower)) = self.guard(at, a.target) {
             (blood, time) = (blood * losses, time * slower);

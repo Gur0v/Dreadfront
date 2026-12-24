@@ -1,0 +1,15 @@
+[package]
+name = "native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libloading = "0.9"
+sim.workspace = true
+
+# Not the workspace's lints: this is the one place that needs unsafe code.
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "warn"
