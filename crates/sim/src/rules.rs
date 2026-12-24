@@ -319,10 +319,10 @@ pub struct ActionRules {
     pub gives: Gives,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields, expecting = "a table")]
 pub struct Gives {
-    pub troops: u64,
+    pub troops: Formula,
     pub gold: u64,
 }
 
@@ -756,9 +756,9 @@ impl ActionRules {
         words(&self.about, 80, "about")?;
         knows(&self.price, &[Var::Used], "price")?;
         within(self.cooldown_seconds, 0.0, 36_000.0, "cooldown_seconds")?;
-        within(self.gives.troops, 0, MOST, "gives.troops")?;
+        knows(&self.gives.troops, &[Var::Most], "gives.troops")?;
         within(self.gives.gold, 0, MOST, "gives.gold")?;
-        if self.gives.troops == 0 && self.gives.gold == 0 {
+        if self.gives.troops.whole(&[(Var::Most, MOST as f64)]) == 0 && self.gives.gold == 0 {
             return Err("gives needs troops or gold".into());
         }
         Ok(())

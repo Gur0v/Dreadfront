@@ -512,6 +512,6 @@ pub mod tests {
         let mut stack = Stack::default();
         stack.add(&example.file.unwrap()).unwrap();
         let action = &stack.rules().unwrap().actions[0];
-        assert_eq!((&*action.name, action.gives.troops), ("Reinforcements", 250_000));
+        assert_eq!(action.name, "Reinforcements");
     }
 }

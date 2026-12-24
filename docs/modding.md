@@ -45,7 +45,7 @@ This one lets you buy troops. It's also in [`mods/reinforcements`](../mods/reinf
 
    ```toml
    name = "Reinforcements"
-   about = "Buy 25K troops, once a minute"
+   about = "Buy a tenth of your maximum army, once a minute"
    author = "Your name"
    game = "0.1.0"
    ```
@@ -55,14 +55,16 @@ This one lets you buy troops. It's also in [`mods/reinforcements`](../mods/reinf
    ```toml
    [actions.reinforcements]
    name = "Reinforcements"
-   about = "25K more troops right away"
+   about = "Troops for a tenth of your maximum army"
    icon = "swords"
-   price = 500_000
+   price = 100_000
    cooldown_seconds = 60
-   gives = { troops = 250_000 }
+   gives = { troops = "most / 10" }
    ```
 
 4. Turn it on on the start screen and start a match.
+
+`most` is the most troops your land and buildings can hold, so the bigger you are, the more you get.
 
 Now change the price and try again. If you make a mistake, the list of mods says what's wrong.
 

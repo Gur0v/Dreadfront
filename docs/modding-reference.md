@@ -53,6 +53,7 @@ round down, and `exp(a)`. Each setting knows only its own names:
 | `price` of a ship | `owned`: how many of them the player has |
 | `price` of a nuke | `launched`: how many of them anyone has launched in this match |
 | `price` of an action | `used`: how often the player has bought it |
+| `gives.troops` of an action | `most`: the most troops the player can have |
 | `intercepts.range` | `level`: the building's level |
 | `troops.most` | `tiles`: the player's land |
 | `troops.growth` | `tiles`, `troops`: the player's army, `most`: the most it can be |
@@ -207,7 +208,7 @@ complete.
 |---|---|---|
 | `price` | A number or a formula | 0 by default |
 | `cooldown_seconds` | How long until the player can buy it again | 0 to 36,000, 0 by default |
-| `gives` | `troops`, `gold` or both | At least one above 0 |
+| `gives` | `troops`, `gold` or both. `troops` can be a formula | At least one above 0 |
 
 Troops only fill the room there is. The rest is lost.
 

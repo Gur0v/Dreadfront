@@ -261,7 +261,8 @@ impl World {
         let p = &mut self.players[player as usize];
         p.gold -= price;
         p.gain(rules.gives.gold);
-        p.troops += rules.gives.troops.min(room.saturating_sub(p.troops));
+        let troops = rules.gives.troops.whole(&[(Var::Most, room as f64)]);
+        p.troops += troops.min(room.saturating_sub(p.troops));
         let used = p.acted[action as usize].0;
         p.acted[action as usize] = (used + 1, self.tick + rules.cooldown_ticks());
     }

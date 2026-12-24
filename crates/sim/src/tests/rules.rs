@@ -93,6 +93,7 @@ fn bad_mods_say_what_is_wrong() {
         ("ships.warship.name = ''", "ships.warship: name has to be"),
         (&format!("{action} }}"), "actions.x: missing setting `gives`"),
         (&format!("{action}, gives = {{}} }}"), "gives needs troops or gold"),
+        (&format!("{action}, gives.troops = 'owned' }}"), "gives.troops can't use `owned`"),
     ] {
         let error = modded(file).unwrap_err();
         assert!(error.contains(why), "{}: {error}", &file[..file.len().min(80)]);
@@ -258,6 +259,15 @@ fn actions_cost_gold_and_take_time() {
     assert_eq!((w.players[1].troops, w.players[1].gold), (0, 2999));
     assert_eq!(w.can_act(1, 2), Err("Not possible"));
     assert_eq!(w.can_act(0, 0), Err("Not possible"));
+}
+
+#[test]
+fn the_example_gives_a_tenth_of_the_maximum() {
+    let mut w = match_with(include_str!("../../../../mods/reinforcements/rules.toml"));
+    (w.players[1].troops, w.players[1].gold) = (0, 100_000);
+    w.apply(Order::Act { player: 1, action: 0 });
+    assert_eq!((w.players[1].troops, w.players[1].gold), (w.max_troops(1) / 10, 0));
+    assert_eq!(w.action_cooldown(1, 0), 600);
 }
 
 #[test]
