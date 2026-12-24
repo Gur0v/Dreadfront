@@ -72,7 +72,7 @@ A formula can be up to 300 letters long. Prices are rounded down and never go be
 |---|---|---|
 | `match.win_share` | How much of the land you need to win, in percent | 1 to 99, whole numbers |
 | `match.time_limit_minutes` | When the largest player wins | 1 to 10,000 |
-| `match.truce_seconds` | How long nobody can launch nukes, and you can't attack nations | 0 to 36,000 |
+| `match.truce_seconds` | How long nobody can launch nukes, and you and the nations can't attack each other | 0 to 36,000 |
 | `match.building_gap` | How far apart buildings have to be | 10 to 100 |
 | `match.demolition_seconds` | How long it takes to tear a building down | 0.1 to 3600 |
 | `match.boats` | How many boats each player can have at sea | 0 to 100 |

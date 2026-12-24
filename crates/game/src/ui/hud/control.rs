@@ -65,9 +65,11 @@ impl Hud<'_> {
         let (max, id) = (game.world.max_troops(ME), ME as usize);
 
         let row = y + GAP;
-        let rate = (game.world.grown(id) - me.troops.min(game.world.grown(id))) * TICKS_PER_SECOND as u64;
-        let grows = me.troops * 100 < max * 42;
-        let tint = if grows { INK } else { MUTED };
+        let rate = game.world.grown(id).saturating_sub(me.troops) * TICKS_PER_SECOND as u64;
+        // shortcut: growth is fastest at 42% with the base game's formula. Work it out if mods
+        // change that a lot.
+        let below_peak = me.troops * 100 < max * 42;
+        let tint = if below_peak { INK } else { MUTED };
         // As wide as two buttons.
         const SIDE: f64 = 92.0;
         self.block(x, row, SIDE, 24.0, RAISED);
@@ -215,7 +217,7 @@ impl Hud<'_> {
             let go = self.game.fronts.get(&(a.player, a.target)).copied();
             let count = troops(a.troops as u64);
             if a.target == ME {
-                let button = Some((Icon::Swords, Action::Strike(a.player)));
+                let button = Some((Icon::Swords, Action::HitBack(a.player)));
                 let text = format!("from {}", name(a.player));
                 rows.push(Row { count, text, color: HOSTILE, icon: Icon::Swords, go, button, faded: false });
             } else if a.player == ME {
@@ -260,7 +262,7 @@ impl Hud<'_> {
             let x = left + (i % 2) as f64 * (wide + 4.0);
             // From the bottom up, so that a new one doesn't move the others.
             let y = bottom - GAP - 32.0 * (i / 2) as f64 - 28.0;
-            self.p.panel(self.rect(x, y, wide, 28.0), RADIUS, self.s);
+            self.panel(x, y, wide, 28.0);
             let fade = if row.faded { 0.82 } else { 1.0 };
             if let Some(go) = row.go {
                 self.press((x, y, wide - 28.0, 28.0), INK, Action::Go(go));

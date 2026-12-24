@@ -15,7 +15,7 @@ fn counts_match_the_map() {
     for (id, p) in w.players.iter().enumerate().skip(1) {
         let owned = w.tiles.iter().filter(|&&t| tile::owner(t) == id as u32).count();
         assert_eq!(p.tiles, owned as u64, "player {id}");
-        assert!(p.troops <= w.max_troops(id as u32).max(p.troops.min(1)) || p.alive(), "player {id}");
+        assert!(p.alive() || p.troops == 0, "player {id} is out but has troops");
     }
     let fallout = w.tiles.iter().filter(|&&t| t & tile::FALLOUT != 0).count();
     assert_eq!(w.fallout, fallout as u64);
@@ -84,13 +84,13 @@ fn small_players_collapse_and_leave_gold() {
     fill(&mut w, 1, 155..160, 60..70);
     fill(&mut w, 2, 10..100, 10..118);
     // Player 1 has 50 tiles left, all inside player 2's land.
-    (w.players[1].gold, w.players[1].attacked) = (1_000, true);
+    w.players[1].gold = 1_000;
     w.players[2].troops = 200_000;
     let gold = w.players[2].gold;
     w.attack(2, 1, 50_000);
     run(&mut w, 1);
     assert!(!w.players[1].alive());
-    assert_eq!(w.players[2].gold, gold + 100 + 550, "half of a human's gold, last income included");
+    assert_eq!(w.players[2].gold, gold + 100 + 1_100, "all the gold, last income included");
 }
 
 #[test]

@@ -29,7 +29,6 @@ const MOST_FILES: usize = 200;
 /// All that a mod can have.
 const MOST_IN_ALL: usize = 64 * 1024 * 1024;
 
-#[derive(Clone)]
 pub struct Mod {
     /// Its folder's name.
     pub id: String,
@@ -465,21 +464,19 @@ fn library(folder: &Path, hash: &mut DefaultHasher) -> Result<Option<Rc<[u8]>>, 
 
 /// Everything in a mod's folder that the game knows.
 fn files(folder: &Path) -> Result<Files, String> {
-    let mut paths = Vec::new();
-    for (name, most) in [
+    let mut paths: Vec<_> = [
         ("rules.toml", MOST_BYTES),
         ("looks.toml", MOST_BYTES),
         ("map.png", MOST_DATA),
         ("code.wasm", MOST_DATA),
         ("code.wat", MOST_DATA),
-    ] {
-        paths.push((name.to_owned(), most));
-    }
-    for (inner, ends) in [("icons", &["svg"][..]), ("sounds", &["wav"])] {
+    ]
+    .map(|(name, most)| (name.to_owned(), most))
+    .into();
+    for (inner, end) in [("icons", ".svg"), ("sounds", ".wav")] {
         let Ok(entries) = fs::read_dir(folder.join(inner)) else { continue };
         let names = entries.flatten().filter_map(|e| e.file_name().into_string().ok());
-        let known = |name: &String| ends.iter().any(|end| name.ends_with(&format!(".{end}")));
-        let mut names: Vec<_> = names.filter(known).take(MOST_FILES + 1).collect();
+        let mut names: Vec<_> = names.filter(|name| name.ends_with(end)).take(MOST_FILES + 1).collect();
         if names.len() > MOST_FILES {
             return Err(format!("There are more than {MOST_FILES} files in {inner}"));
         }
@@ -747,11 +744,7 @@ pub mod tests {
 
     #[test]
     fn the_example_works() {
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/reinforcements");
-        let example = load("reinforcements".into(), false, &example, &[]);
-        let mut stack = Stack::default();
-        stack.add(&example.file.unwrap().rules).unwrap();
-        let action = &stack.rules().unwrap().actions[0];
-        assert_eq!(action.name, "Reinforcements");
+        let (_folder, mods) = Folder::example("reinforcements");
+        assert_eq!(mods.rules().actions[0].name, "Reinforcements");
     }
 }

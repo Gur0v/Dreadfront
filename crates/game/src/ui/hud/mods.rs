@@ -69,7 +69,7 @@ impl Hud<'_> {
         self.panel(x, y, WIDTH, tall);
         let (left, right) = (x + 24.0, x + WIDTH - 24.0);
         self.strong("Mods", 16.0, left, y + 26.0, LEFT, INK);
-        self.press((right - 24.0, y + 10.0, 32.0, 32.0), INK, Action::CloseMods);
+        self.press((right - 24.0, y + 10.0, 32.0, 32.0), INK, Action::Mods);
         self.icon(Icon::Cross, right - 8.0, y + 26.0, 6.0, SOFT);
 
         let pages = list.len().div_ceil(fit).max(1);
@@ -134,7 +134,7 @@ impl Hud<'_> {
             return;
         }
         let (text, ink) = match about.map(|(i, whole)| (&list[i], whole)) {
-            _ if game.mods.error().is_some() => (game.mods.error().unwrap_or_default().to_owned(), HOSTILE),
+            _ if let Some(why) = game.mods.error() => (why.to_owned(), HOSTILE),
             // The row says it all.
             Some((m, true)) if m.author.is_empty() => (String::new(), SOFT),
             Some((m, true)) => (format!("Made by {}", m.author), SOFT),

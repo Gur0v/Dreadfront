@@ -22,8 +22,7 @@ ports, make friends, and betray them when it pays. Own 80% of the land and you w
 Click any land and your army goes there, by boat if it's across the sea. Later you get trade ships, trains, warships,
 missile silos and MIRVs. Every match has a new map.
 
-On Hard, nations pick useful allies, raid your trade and fire enough nukes to get past your SAMs. On Impossible they
-decide twice a second, cut off your trade and stab weak friends in the back.
+Nations get smarter with each of the four difficulties, and on Impossible they get the same numbers as you.
 
 Dreadfront is single-player. It's a fast native program, written in Rust down to the shaders. It's inspired by
 [OpenFront](https://openfront.io), but the two aren't affiliated.

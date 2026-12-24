@@ -83,5 +83,4 @@ Anything you can click gets noted down as it's drawn, so clicks always land on w
 
 Computer players see the same world as you and act only through orders. The planner scans its borders once per decision,
 then weighs each move by what it gains against what it costs. A harder nation looks at more kinds of moves and thinks
-more often: every 4.5 seconds on Medium, 2.5 on Hard, and half a second on Impossible. The `Wits` tables in `planner.rs`
-set how each level judges.
+more often. The `Wits` tables in `planner.rs` set how each level judges.

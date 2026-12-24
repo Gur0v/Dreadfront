@@ -71,7 +71,11 @@ impl World {
             return Err("You can't attack an ally");
         }
         let role = |p: u32| self.players[p as usize].role;
-        if self.immune() && role(player) == Role::Human && target != 0 && role(target) != Role::Tribe {
+        if self.immune()
+            && target != tile::NOBODY
+            && role(player) != Role::Tribe
+            && role(target) != Role::Tribe
+        {
             return Err("Too early to attack them");
         }
         Ok(())
@@ -228,7 +232,7 @@ impl World {
     pub(crate) fn fight(&self, player: u32, target: u32) -> (f64, f64, f64) {
         let (p, t) = (&self.players[player as usize], &self.players[target as usize]);
         let easy = if t.role == Role::Tribe && p.role != Role::Tribe { 0.7 } else { 1.0 };
-        let (hurt, haste) = if self.tick < t.traitor_until { (0.5, 0.8) } else { (1.0, 1.0) };
+        let (hurt, haste) = if self.is_traitor(target) { (0.5, 0.8) } else { (1.0, 1.0) };
         let theirs = size_factor(t.tiles, 0.3);
         // Free land has no boosts.
         let dear = self.boosted(target, Stat::Defense) / self.boosted(player, Stat::Attack);

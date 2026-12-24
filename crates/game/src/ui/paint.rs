@@ -97,37 +97,40 @@ pub enum Icon {
 }
 
 impl Icon {
+    const NAMED: [(&str, Self); 26] = [
+        ("city", Self::City),
+        ("factory", Self::Factory),
+        ("port", Self::Port),
+        ("post", Self::Post),
+        ("silo", Self::Silo),
+        ("sam", Self::Sam),
+        ("warship", Self::Warship),
+        ("atom", Self::Atom),
+        ("hydrogen", Self::Hydrogen),
+        ("mirv", Self::Mirv),
+        ("missile", Self::Missile),
+        ("swords", Self::Swords),
+        ("boat", Self::Boat),
+        ("info", Self::Info),
+        ("ally", Self::Ally),
+        ("broken", Self::Broken),
+        ("trash", Self::Trash),
+        ("cross", Self::Cross),
+        ("coin", Self::Coin),
+        ("crown", Self::Crown),
+        ("target", Self::Target),
+        ("lock", Self::Lock),
+        ("pause", Self::Pause),
+        ("play", Self::Play),
+        ("back", Self::Back),
+        ("build", Self::Build),
+    ];
+
     /// The one the rules call by this name. If no mod has it, a hammer is drawn.
     pub fn named(name: &str) -> Self {
-        match name {
-            "city" => Self::City,
-            "factory" => Self::Factory,
-            "port" => Self::Port,
-            "post" => Self::Post,
-            "silo" => Self::Silo,
-            "sam" => Self::Sam,
-            "warship" => Self::Warship,
-            "atom" => Self::Atom,
-            "hydrogen" => Self::Hydrogen,
-            "mirv" => Self::Mirv,
-            "missile" => Self::Missile,
-            "swords" => Self::Swords,
-            "boat" => Self::Boat,
-            "info" => Self::Info,
-            "ally" => Self::Ally,
-            "broken" => Self::Broken,
-            "trash" => Self::Trash,
-            "cross" => Self::Cross,
-            "coin" => Self::Coin,
-            "crown" => Self::Crown,
-            "target" => Self::Target,
-            "lock" => Self::Lock,
-            "pause" => Self::Pause,
-            "play" => Self::Play,
-            "back" => Self::Back,
-            "build" => Self::Build,
-            _ => Self::added(name),
-        }
+        // One from a mod gets a number made from its name.
+        let added = || name.bytes().fold(0x811c_9dc5, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+        Self::NAMED.iter().find(|i| i.0 == name).map_or_else(|| Self::Added(added()), |i| i.1)
     }
 
     /// Drawn within one unit of the origin, as stencils: straight edges, cut by gaps of 0.13. The
@@ -274,8 +277,9 @@ pub struct Painter {
     pub scene: Scene,
     pub hits: Hits,
     text: Text,
-    /// The game's own icons, and those of mods, which come first.
+    /// The game's own icons, once they've been parsed.
     icons: HashMap<Icon, Shape>,
+    /// Its icons, which are those of mods, come before the game's own.
     pub looks: Rc<Looks>,
 }
 
@@ -462,38 +466,9 @@ impl Painter {
 mod tests {
     use super::*;
 
-    const ICONS: [Icon; 26] = [
-        Icon::City,
-        Icon::Factory,
-        Icon::Port,
-        Icon::Post,
-        Icon::Silo,
-        Icon::Sam,
-        Icon::Warship,
-        Icon::Atom,
-        Icon::Hydrogen,
-        Icon::Mirv,
-        Icon::Missile,
-        Icon::Swords,
-        Icon::Boat,
-        Icon::Info,
-        Icon::Ally,
-        Icon::Broken,
-        Icon::Build,
-        Icon::Trash,
-        Icon::Cross,
-        Icon::Coin,
-        Icon::Crown,
-        Icon::Target,
-        Icon::Lock,
-        Icon::Pause,
-        Icon::Play,
-        Icon::Back,
-    ];
-
     #[test]
     fn icons_fill_their_square() {
-        for icon in ICONS {
+        for (_, icon) in Icon::NAMED {
             let path = BezPath::from_svg(icon.path()).expect("a valid path");
             let b = path.bounding_box();
             assert!(b.max_x() <= 1.0 && b.min_x() >= -1.0, "{icon:?} is too wide: {b:?}");

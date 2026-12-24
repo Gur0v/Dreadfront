@@ -32,16 +32,14 @@ impl Tool {
 
     /// What mods add, after those.
     pub fn added(rules: &Rules) -> Vec<Self> {
-        let new = |base: usize, all: usize| (base..all).map(|i| i as u8);
-        let base = |of: fn(Self) -> bool| Self::ALL.into_iter().filter(|&t| of(t)).count();
-        let kinds =
-            new(base(|t| matches!(t, Self::Build(_))), rules.buildings.len()).map(|i| Self::Build(Kind(i)));
-        let ships =
-            new(base(|t| matches!(t, Self::Warship(_))), rules.ships.len()).map(|i| Self::Warship(Ship(i)));
-        // The base game also has the warhead, which isn't sold.
-        let nukes = new(Weapon::WARHEAD.index() + 1, rules.nukes.len()).map(Weapon);
+        // SAM, WARSHIP and WARHEAD are the last ones of the base game.
+        let after = |last: usize, all: usize| (last + 1..all).map(|i| i as u8);
+        let kinds = after(Kind::SAM.index(), rules.buildings.len()).map(|i| Self::Build(Kind(i)));
+        let ships = after(Ship::WARSHIP.index(), rules.ships.len()).map(|i| Self::Warship(Ship(i)));
+        let nukes = after(Weapon::WARHEAD.index(), rules.nukes.len()).map(Weapon);
         let nukes = nukes.filter(|&w| rules[w].sold).map(Self::Nuke);
-        kinds.chain(ships).chain(nukes).chain(new(0, rules.actions.len()).map(Self::Act)).collect()
+        let actions = (0..rules.actions.len()).map(|i| Self::Act(i as u8));
+        kinds.chain(ships).chain(nukes).chain(actions).collect()
     }
 
     /// Its name, what it does and its icon.

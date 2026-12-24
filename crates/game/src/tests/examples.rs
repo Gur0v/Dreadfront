@@ -13,14 +13,7 @@ use crate::mods::tests::Folder;
 fn start(mods: Mods) -> Game {
     let mut game = Game::new(mods, 3, Difficulty::Easy);
     game.resize(PhysicalSize::new(1600, 900), 1.0);
-    let world = &game.world;
-    let width = world.width;
-    let free = |t: u32| {
-        world.tiles.get(t as usize).is_some_and(|&t| tile::is_land(t) && tile::owner(t) == tile::NOBODY)
-    };
-    let room =
-        |t: &u32| (0..15).all(|d| free(t + d) && free(t - d) && free(t + d * width) && free(t - d * width));
-    let home = (width * 20..width * (world.height - 20)).find(room).expect("room to start");
+    let home = super::room(&game.world, 20);
     game.orders.push(Order::Spawn { player: ME, at: home });
     game.run(0.3);
     assert!(game.me().alive());
@@ -48,16 +41,23 @@ fn king_of_the_hill() {
     assert!(tile::is_land(game.world.tiles[hill as usize]));
 
     let width = game.world.width;
-    for dy in 0..29 {
-        for dx in 0..29 {
-            game.world.hand_over(hill - 14 * width - 14 + dy * width + dx, ME);
+    let take = |game: &mut Game| {
+        for dy in 0..29 {
+            for dx in 0..29 {
+                game.world.hand_over(hill - 14 * width - 14 + dy * width + dx, ME);
+            }
         }
-    }
+    };
+    take(&mut game);
     game.run(3.0);
     let lines = &game.world.panels[0].lines;
     assert_eq!(lines[0], Line::Value("Holds it".into(), "{1}".into()));
     assert!(matches!(&lines[1], Line::Bar(..)), "{lines:?}");
-    game.run(190.0);
+    for _ in 0..190 {
+        // Whatever the others think of it.
+        take(&mut game);
+        game.run(1.0);
+    }
     assert!(game.world.scripts[0].is_some(), "it still runs");
     assert!(game.world.winner.is_some(), "three minutes are enough: {:?}", game.world.panels[0].lines);
 }

@@ -24,9 +24,10 @@ pub struct Rail {
 
 pub struct Train {
     pub player: u32,
-    /// The rest of the way, and which tiles of it are stops.
+    /// The whole way.
     pub path: Rc<[u32]>,
     pub step: usize,
+    /// Which tiles of it are stops.
     stops: Vec<u32>,
     stopped: u32,
 }
@@ -109,10 +110,10 @@ impl World {
                 continue;
             }
             let mut search = std::mem::take(&mut self.search);
-            let box_ = self.manhattan(from, to) + 40;
+            let detour = self.manhattan(from, to) + 40;
             let land = |n: &u32| {
                 tile::is_land(self.tiles[*n as usize])
-                    && self.manhattan(from, *n) + self.manhattan(*n, to) <= box_
+                    && self.manhattan(from, *n) + self.manhattan(*n, to) <= detour
             };
             let track = search.run(to, |t| self.neighbors(t).filter(land), |t| t == from);
             self.search = search;

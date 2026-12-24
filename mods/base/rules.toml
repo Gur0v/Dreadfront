@@ -4,7 +4,7 @@
 [match]
 win_share = 80            # percent of the land
 time_limit_minutes = 170.0
-truce_seconds = 5.0       # no nukes, and no attacks on nations
+truce_seconds = 5.0       # no nukes, and only tribes attack nations and humans
 building_gap = 15
 demolition_seconds = 10.0
 boats = 3                 # each player's troop boats at sea

@@ -1,8 +1,8 @@
 //! Finds ways over the ocean. Searching every tile takes tens of milliseconds, so this first
 //! looks for a way through patches of water, then for the exact one along those.
 
-use crate::World;
 use crate::units::Search;
+use crate::{World, map};
 
 /// Patches are the connected water in squares this wide.
 const CELL: u32 = 4;
@@ -28,16 +28,8 @@ impl Chart {
         // Each patch's neighbors on its four sides.
         let mut sides: Vec<Vec<u32>> = Vec::new();
         let square = |t: u32| (t % width / CELL, t / width / CELL);
-        let around = |t: u32| {
-            let x = t % width;
-            let sides = [
-                (x > 0).then(|| t - 1),
-                (x + 1 < width).then_some(t + 1),
-                (t >= width).then(|| t - width),
-                (t + width < size).then_some(t + width),
-            ];
-            sides.into_iter().flatten().filter(|&n| tiles[n as usize] & tile::OCEAN != 0)
-        };
+        let around =
+            |t: u32| map::neighbors(t, width, size).filter(|&n| tiles[n as usize] & tile::OCEAN != 0);
         for start in 0..size {
             if tiles[start as usize] & tile::OCEAN == 0 || patch[start as usize] != LAND {
                 continue;

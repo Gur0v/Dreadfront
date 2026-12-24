@@ -1,6 +1,6 @@
-//! Alliances, betrayal, gifts, embargoes, and what nations think of others.
+//! Alliances, betrayal, gifts, embargoes, and what players think of others.
 
-use crate::{Blast, Event, Kind, Role, TICKS_PER_SECOND, World};
+use crate::{Blast, Event, Role, TICKS_PER_SECOND, World};
 
 pub const ALLIANCE_TICKS: u32 = 300 * TICKS_PER_SECOND;
 /// How long before its end an alliance can be extended.
@@ -221,12 +221,11 @@ impl World {
             let until = self.tick + EMBARGO_TICKS;
             self.embargoes.entry((victim, attacker)).and_modify(|t| *t = until.max(*t)).or_insert(until);
         }
-        if self.opinion(attacker, victim) > -50.0 {
-            self.think_of(victim, attacker, self.difficulty.pick([-60.0, -70.0, -80.0, -100.0]));
-        }
+        self.think_of(victim, attacker, self.difficulty.pick([-60.0, -70.0, -80.0, -100.0]));
     }
 
-    /// What a nation thinks of someone, from -100 to 100. Feelings fade.
+    /// What a player thinks of someone after all they did, from -100 to 100. Feelings fade, and
+    /// tribes have none.
     pub fn opinion(&self, of: u32, about: u32) -> f64 {
         let Some(&(value, since)) = self.players[of as usize].opinions.get(&about) else { return 0.0 };
         let faded = (self.tick - since) as f64 * 0.05;
@@ -234,14 +233,16 @@ impl World {
     }
 
     fn think_of(&mut self, player: u32, about: u32, change: f64) {
-        if self.players[player as usize].role == Role::Nation {
+        if self.role(player) != Role::Tribe {
             let opinion = (self.opinion(player, about) + change).clamp(-100.0, 100.0);
             self.players[player as usize].opinions.insert(about, (opinion, self.tick));
         }
     }
 
-    /// Whether a blast around `at` hurts an ally enough to end the alliance.
+    /// The allies that a blast around `at` hurts enough to end the alliance: those who lose a
+    /// building, or more land than the nuke's limit.
     pub fn blast_betrays(&self, player: u32, at: u32, blast: Blast) -> Vec<u32> {
+        // In half tiles: the outer ring only burns half.
         let mut harm = std::collections::BTreeMap::<u32, u32>::new();
         for t in self.around(at, blast.half) {
             let tile = self.tiles[t as usize];
@@ -254,9 +255,5 @@ impl World {
             }
         }
         harm.into_iter().filter(|h| h.1 > 2 * blast.betrayal).map(|h| h.0).collect()
-    }
-
-    pub fn count(&self, player: u32, kind: Kind) -> u32 {
-        self.players[player as usize].levels[kind.index()]
     }
 }

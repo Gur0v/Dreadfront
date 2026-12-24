@@ -9,6 +9,19 @@ pub fn hash(x: u32, y: u32, seed: u32) -> u32 {
     h ^ (h >> 15)
 }
 
+/// The tiles left, right, above and below, as far as the map goes.
+pub fn neighbors(at: u32, width: u32, size: u32) -> impl Iterator<Item = u32> {
+    let x = at % width;
+    [
+        (x > 0).then(|| at - 1),
+        (x + 1 < width).then_some(at + 1),
+        (at >= width).then(|| at - width),
+        (at + width < size).then_some(at + width),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// Smooth noise in 0..=255 with one lattice point every `cell` tiles.
 fn noise(x: u32, y: u32, cell: u32, seed: u32) -> u32 {
     let ease = |v: u32| {
@@ -57,7 +70,7 @@ pub fn paint(width: u32, pixels: &[[u8; 4]]) -> Vec<u32> {
             let water = rim || a < 128 || light < 64 || b > r + 10 && b > g + 10;
             // Plains for the darkest third of the land, mountains for the lightest.
             tile::new(match light {
-                _ if water => tile::SEA - 1 - (24 + (255 - light.max(64)) / 8).min(60),
+                _ if water => tile::SEA - 25 - (255 - light.max(64)) / 8,
                 64..128 => tile::SEA + (light - 64) * (tile::HIGHLAND - tile::SEA) / 64,
                 128..192 => tile::HIGHLAND + (light - 128) * (tile::MOUNTAIN - tile::HIGHLAND) / 64,
                 _ => tile::MOUNTAIN + (light - 192),
@@ -68,22 +81,14 @@ pub fn paint(width: u32, pixels: &[[u8; 4]]) -> Vec<u32> {
 
 /// Flags the water connected to the map's corner as ocean; the rest is lakes.
 pub fn mark_ocean(tiles: &mut [u32], width: u32) {
+    let size = tiles.len() as u32;
     let mut reached = vec![0u32];
     while let Some(at) = reached.pop() {
-        let Some(t) = tiles.get_mut(at as usize) else { continue };
+        let t = &mut tiles[at as usize];
         if tile::is_land(*t) || *t & tile::OCEAN != 0 {
             continue;
         }
         *t |= tile::OCEAN;
-        if at % width > 0 {
-            reached.push(at - 1);
-        }
-        if at % width + 1 < width {
-            reached.push(at + 1);
-        }
-        if at >= width {
-            reached.push(at - width);
-        }
-        reached.push(at + width);
+        reached.extend(neighbors(at, width, size));
     }
 }

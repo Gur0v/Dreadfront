@@ -11,7 +11,7 @@ crate-type = ["lib", "dylib"]
 
 [dependencies]
 bytemuck.workspace = true
-spirv-std = { version = "0.11", features = ["bytemuck"] }
+spirv-std = { workspace = true, features = ["bytemuck"] }
 tile.workspace = true
 
 [lints]

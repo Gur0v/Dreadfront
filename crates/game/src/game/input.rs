@@ -21,7 +21,8 @@ pub enum Action {
     Pick(Tool),
     Order(Order),
     Go(Vec2),
-    Strike(u32),
+    /// Attacks a player who is attacking.
+    HitBack(u32),
     /// Stops trade with everyone, or starts it again.
     TradeAll {
         stop: bool,
@@ -37,7 +38,6 @@ pub enum Action {
     MoreTools,
     /// Opens the list of mods, or closes it.
     Mods,
-    CloseMods,
     ModPage(usize),
     /// Turns a mod on or off, by its place in the list.
     SwitchMod(usize),
@@ -51,9 +51,11 @@ pub enum Action {
 }
 
 pub(super) struct Press {
-    pub(super) at: Vec2,
+    at: Vec2,
     /// What was under the mouse.
-    pub(super) on: Option<Action>,
+    on: Option<Action>,
+    /// How far the mouse went since, at most.
+    moved: f32,
 }
 
 impl Game {
@@ -98,8 +100,8 @@ impl Game {
                 let mouse = Vec2::new(position.x as f32, position.y as f32);
                 let step = mouse - self.mouse;
                 self.mouse = mouse;
-                let Some(press) = &self.press else { return };
-                self.moved = self.moved.max((mouse - press.at).abs().element_sum());
+                let Some(press) = &mut self.press else { return };
+                press.moved = press.moved.max((mouse - press.at).abs().element_sum());
                 match press.on {
                     Some(Action::Slide) => self.slide(),
                     None if self.menu.is_none() => {
@@ -112,15 +114,14 @@ impl Game {
             // Nothing stays lit up.
             WindowEvent::CursorLeft { .. } if self.press.is_none() => self.mouse = Vec2::splat(-1.0),
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                self.press = Some(Press { at: self.mouse, on: self.under_mouse() });
-                self.moved = 0.0;
+                self.press = Some(Press { at: self.mouse, on: self.under_mouse(), moved: 0.0 });
                 if self.under_mouse() == Some(Action::Slide) {
                     self.slide();
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
                 let Some(press) = self.press.take() else { return };
-                if self.moved < DRAG_START {
+                if press.moved < DRAG_START {
                     self.click(press.on);
                 }
             }
@@ -158,7 +159,7 @@ impl Game {
         }
     }
 
-    pub(super) fn slide(&mut self) {
+    fn slide(&mut self) {
         let track = self.hits.iter().find(|h| h.1 == Action::Slide);
         let Some((track, _)) = track else { return };
         // The knob sticks out at both ends.
@@ -167,13 +168,13 @@ impl Game {
         self.share = (share * 100.0).round().clamp(1.0, 100.0) as u32;
     }
 
-    pub(super) fn change_share(&mut self, by: i32) {
+    fn change_share(&mut self, by: i32) {
         // From 1%, the first step up lands on 10%.
         let from = if self.share == 1 && by > 0 { 0 } else { self.share as i32 };
         self.share = (from + by).clamp(1, 100) as u32;
     }
 
-    pub(super) fn click(&mut self, on: Option<Action>) {
+    fn click(&mut self, on: Option<Action>) {
         if let Some(menu) = self.menu.take() {
             match menu.click(self) {
                 Some(Do::Open(page)) => self.menu = Some(menu.open(page)),
@@ -222,7 +223,7 @@ impl Game {
     }
 
     /// Attacks the owner of the tile, over land if possible, else by boat.
-    pub(super) fn strike(&mut self, at: u32) {
+    fn strike(&mut self, at: u32) {
         let target = self.world.owner(at);
         if let Err(why) = self.world.can_attack(ME, target) {
             return self.say(why);
@@ -234,14 +235,14 @@ impl Game {
         }
     }
 
-    pub(super) fn sail(&mut self, to: u32) {
+    fn sail(&mut self, to: u32) {
         match self.world.can_sail(ME, to) {
             Ok(()) => self.orders.push(Order::Boat { player: ME, to, troops: self.sends() }),
             Err(why) => self.say(why),
         }
     }
 
-    pub(super) fn place(&mut self, at: u32) {
+    fn place(&mut self, at: u32) {
         let Some(tool) = self.tool else { return };
         match tool.place(self, at, self.held.contains(&KeyCode::KeyH)) {
             Ok((order, _)) => {
@@ -255,7 +256,7 @@ impl Game {
         }
     }
 
-    pub(super) fn upgrade_near_mouse(&mut self) {
+    fn upgrade_near_mouse(&mut self) {
         let Some(at) = self.hover() else { return };
         let mine = self.world.buildings.iter().filter(|b| self.world.owner(b.at) == ME);
         let able = mine.filter(|b| self.world.can_upgrade(ME, b.at).is_ok());
@@ -272,7 +273,7 @@ impl Game {
             Action::Pick(tool) => self.pick(tool),
             Action::Order(order) => self.orders.push(order),
             Action::Go(to) => self.fly = Some(to),
-            Action::Strike(target) => self.hit_back(target),
+            Action::HitBack(target) => self.hit_back(target),
             Action::TradeAll { stop } => {
                 let others = (1..self.world.players.len() as u32)
                     .filter(|&p| self.world.is_player(p) && p != ME)
@@ -294,7 +295,6 @@ impl Game {
                 self.mod_page = if self.mod_page.is_some() { None } else { Some(0) };
                 self.asking = None;
             }
-            Action::CloseMods => (self.mod_page, self.asking) = (None, None),
             Action::ModPage(page) => self.mod_page = Some(page),
             Action::SwitchMod(i) => {
                 let Some((id, on)) = self.mods.list.get(i).map(|m| (m.id.clone(), m.on)) else { return };
@@ -321,7 +321,7 @@ impl Game {
     }
 
     /// Picks what to place, or puts it back. Actions that need no aim happen at once.
-    pub(super) fn pick(&mut self, tool: Tool) {
+    fn pick(&mut self, tool: Tool) {
         if let Tool::Act(action) = tool {
             match self.world.can_act(ME, action) {
                 Ok(()) if self.world.rules.actions[action as usize].aim == Aim::Nothing => {
@@ -336,7 +336,7 @@ impl Game {
         self.menu = None;
     }
 
-    pub(super) fn hit_back(&mut self, target: u32) {
+    fn hit_back(&mut self, target: u32) {
         if self.world.can_attack(ME, target).is_ok() {
             self.orders.push(Order::Attack { player: ME, target, troops: self.sends() });
         }
@@ -392,9 +392,7 @@ impl Game {
                 }
                 return;
             }
-            KeyCode::Escape if self.mod_page.is_some() => {
-                return (self.mod_page, self.asking) = (None, None);
-            }
+            KeyCode::Escape if self.mod_page.is_some() => return self.act(Action::Mods),
             KeyCode::Escape => {
                 // The topmost thing goes first.
                 if self.tool.take().is_none() && self.menu.take().is_none() {

@@ -22,32 +22,34 @@ impl Nerve {
 }
 
 impl World {
-    /// A computer player's orders for this tick.
+    /// What a computer player in this one's place would order this tick.
     pub fn think(&self, player: u32) -> Vec<Order> {
         let me = &self.players[player as usize];
-        if me.role == Role::Human || !me.alive() {
+        if !me.alive() {
             return Vec::new();
         }
-        if me.role == Role::Nation && me.skill > Difficulty::Easy {
+        let tribe = me.role == Role::Tribe;
+        if !tribe && me.skill > Difficulty::Easy {
             return self.plan(player);
         }
         let second = TICKS_PER_SECOND as f64;
-        let (least, spread) = match me.role {
-            Role::Tribe => (4.0, 3.9),
-            _ => self.difficulty.pick([(6.5, 3.4), (5.5, 1.4), (4.5, 1.4), (3.0, 1.9)]),
+        let (least, spread) = if tribe {
+            (4.0, 3.9)
+        } else {
+            self.difficulty.pick([(6.5, 3.4), (5.5, 1.4), (4.5, 1.4), (3.0, 1.9)])
         };
         let fixed = map::hash(player, 1, 17);
         let period = (second * (least + spread * (fixed % 100) as f64 / 100.0)) as u32;
         let phase = (self.tick + fixed / 128) % period;
         let mut orders = Vec::new();
         if phase == 0 {
-            if me.role == Role::Tribe {
+            if tribe {
                 self.tribe(player, &mut orders);
             } else {
                 self.nation(player, &mut orders);
             }
         }
-        if me.role == Role::Nation && phase.is_multiple_of(period / 3) {
+        if !tribe && phase.is_multiple_of(period / 3) {
             orders.extend(self.invest(player));
         }
         orders
@@ -65,7 +67,7 @@ impl World {
         let mut shared = BTreeMap::new();
         for (at, owner) in self.border(player) {
             let fallout = self.tiles[at as usize] & tile::FALLOUT != 0;
-            if !(fallout && owner == tile::NOBODY || self.allied(player, owner)) {
+            if !(fallout && owner == tile::NOBODY || self.can_attack(player, owner).is_err()) {
                 *shared.entry(owner).or_default() += 1;
             }
         }
@@ -137,11 +139,10 @@ impl World {
         if let Some(nuke) = self.aim(player) {
             orders.push(nuke);
         }
-        if let Some((target, troops)) = self.pick_fight(player, &rivals) {
-            let answering = self.attacker(player) == Some(target);
-            if troops > 0 && (answering || !self.spares(player, target)) {
-                orders.push(Order::Attack { player, target, troops });
-            }
+        if let Some((target, troops)) = self.pick_fight(player, &rivals)
+            && troops > 0
+        {
+            orders.push(Order::Attack { player, target, troops });
         }
         let landlocked = rivals.is_empty();
         if self.roll(player, 5, if landlocked { 5 } else { 10 }) == 0 {
@@ -235,13 +236,6 @@ impl World {
         Some((target, spare))
     }
 
-    /// Whether a nation lets a human off this time.
-    pub(crate) fn spares(&self, player: u32, target: u32) -> bool {
-        let human = target != tile::NOBODY && self.role(target) == Role::Human;
-        let mercy = self.difficulty.pick([75, 25, 0, 0]);
-        human && !self.is_traitor(target) && self.roll(player, 4, 100) < mercy
-    }
-
     /// Sends a boat to a spot nearby, free or tribal land first.
     pub(crate) fn raid(&self, player: u32, home: u64) -> Option<Order> {
         let me = &self.players[player as usize];
@@ -254,8 +248,8 @@ impl World {
                 let (x, y) = (near(31, x)?, near(32, y)?);
                 (x < self.width && y < self.height).then(|| y * self.width + x)
             })
-            .filter(|&t| tile::is_land(self.tiles[t as usize]) && self.owner(t) != player)
-            .filter(|&t| !self.allied(player, self.owner(t)))
+            .filter(|&t| tile::is_land(self.tiles[t as usize]))
+            .filter(|&t| self.can_attack(player, self.owner(t)).is_ok())
             .collect();
         let easy = spots.iter().find(|&&t| {
             self.owner(t) == tile::NOBODY && self.tiles[t as usize] & tile::FALLOUT == 0
@@ -327,7 +321,7 @@ impl World {
             && self.warships.iter().all(|s| s.player != player)
             && self.roll(player, 9, 50) == 0
         {
-            let sea = self.neighbors(at).find(|&n| self.tiles[n as usize] & tile::OCEAN != 0)?;
+            let sea = self.dock(at)?;
             return Some(Order::Warship { player, kind: Ship::WARSHIP, at: sea });
         }
         self.can_build(player, kind, at).is_ok().then_some(Order::Build { player, kind, at })
@@ -359,9 +353,6 @@ impl World {
         } else {
             Weapon::ATOM
         };
-        if self.spares(player, target) {
-            return None;
-        }
         // Buildings first, then anywhere.
         let salt = self.roll(player, 11, 1 << 30);
         let sites: Vec<u32> =

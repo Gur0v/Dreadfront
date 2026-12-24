@@ -17,6 +17,7 @@ native = { path = "crates/native" }
 sim = { path = "crates/sim" }
 shaders = { path = "crates/shaders" }
 bytemuck = { version = "1", features = ["derive"] }
+spirv-std = "0.11"
 serde = { version = "1", features = ["derive"] }
 # Mods can add buildings; they come in the order of the files.
 toml = { version = "1", features = ["preserve_order"] }

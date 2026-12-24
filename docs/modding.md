@@ -270,9 +270,15 @@ impl Mod for Payday {
 kit::play!(Payday);
 ```
 
-The person playing is player 1. Copy `Cargo.toml` and `build.sh` from
-[`mods/king-of-the-hill`](../mods/king-of-the-hill), which is a complete example, and run `build.sh`. In other languages,
-use the [functions](modding-reference.md#code) themselves.
+The person playing is player 1. To build a mod:
+
+1. Copy [`mods/king-of-the-hill`](../mods/king-of-the-hill), which is a complete example, to another folder in `mods` in
+   your clone of this repository. It has to be there to find `kit`.
+2. Change its name in `Cargo.toml`, `build.sh` and `mod.toml`. In `build.sh`, write `_` for each `-` in the name.
+3. Put your code in `src/lib.rs`, run `rustup target add wasm32-unknown-unknown` once, and then `build.sh`.
+4. Copy the folder to your mods folder. The game only needs `mod.toml` and `code.wasm`.
+
+In other languages, use the [functions](modding-reference.md#code) themselves.
 
 If the code crashes or takes too long, the game turns it off and says so, and the match goes on. `kit::log` writes to the
 terminal you started the game from, and so does a crash.

@@ -65,7 +65,7 @@ pub struct Player {
     pub(crate) next_gift: u32,
     pub(crate) next_target: u32,
     pub(crate) next_demolition: u32,
-    /// What a nation thinks of others, -100 to 100, as of a tick.
+    /// What the player thinks of others, -100 to 100, as of a tick.
     pub(crate) opinions: BTreeMap<u32, (f64, u32)>,
     /// The coordinates of the player's tiles, summed.
     pub(crate) sum: (u64, u64),

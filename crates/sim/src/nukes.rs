@@ -71,6 +71,17 @@ pub fn arc(from: (f64, f64), to: (f64, f64), speed: f64) -> Vec<(f32, f32)> {
     path
 }
 
+/// How far a point is from another.
+fn gap(p: (f32, f32), to: (f64, f64)) -> f64 {
+    let (dx, dy) = (p.0 as f64 - to.0, p.1 as f64 - to.1);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Whether a nuke can be shot down there.
+fn exposed(p: (f32, f32), from: (f64, f64), to: (f64, f64)) -> bool {
+    gap(p, from).min(gap(p, to)) <= EXPOSED as f64
+}
+
 impl World {
     pub fn weapon_price(&self, weapon: Weapon) -> u64 {
         self.rules[weapon].price.whole(&[(Var::Launched, self.launched[weapon.index()] as f64)])
@@ -93,11 +104,7 @@ impl World {
         path: &[(f32, f32)],
         launched: u32,
     ) -> usize {
-        let far = |p: (f32, f32), at: u32| {
-            let (x, y) = self.middle_of(at);
-            let (dx, dy) = (p.0 as f64 - x, p.1 as f64 - y);
-            (dx * dx + dy * dy).sqrt()
-        };
+        let (from, to, at) = (self.middle_of(from), self.middle_of(to), self.middle_of(sam.at));
         let range = self.rules[sam.kind].range(sam.level) as f64;
         // The last point is the blast itself: too late.
         let last = path
@@ -105,9 +112,9 @@ impl World {
             .enumerate()
             .take(path.len().saturating_sub(1))
             .rev()
-            .find(|&(_, &p)| far(p, from).min(far(p, to)) <= EXPOSED as f64 && far(p, sam.at) <= range);
+            .find(|&(_, &p)| exposed(p, from, to) && gap(p, at) <= range);
         let Some((step, &p)) = last else { return 0 };
-        let latest = (launched + step as u32 + 1) as f64 - far(p, sam.at) / INTERCEPTOR_SPEED;
+        let latest = (launched + step as u32 + 1) as f64 - gap(p, at) / INTERCEPTOR_SPEED;
         sam.tubes.iter().filter(|&&t| t as f64 <= latest).count()
     }
 
@@ -255,15 +262,11 @@ impl World {
         order.sort_by_key(|&i| (!self.rules[self.nukes[i].weapon].draws_fire, i));
         for i in order {
             let n = &self.nukes[i];
-            let near = |p: (f32, f32), (x, y): (f64, f64)| {
-                let (dx, dy) = (p.0 as f64 - x, p.1 as f64 - y);
-                (dx * dx + dy * dy).sqrt()
-            };
             let (from, to) = (self.middle_of(n.from), self.middle_of(n.to));
             // Where it can be hit. The last point is the blast itself: too late.
             let ahead: Vec<(u32, (f32, f32))> = ((self.tick - n.launched) as usize..n.path.len() - 1)
                 .map(|step| (n.launched + step as u32 + 1, n.path[step]))
-                .filter(|&(_, p)| near(p, from).min(near(p, to)) <= EXPOSED as f64)
+                .filter(|&(_, p)| exposed(p, from, to))
                 .collect();
             if ahead.is_empty() {
                 continue;
@@ -278,12 +281,12 @@ impl World {
                 .filter_map(|(s, b)| {
                     let (sam, range) = (self.middle_of(b.at), self.rules[b.kind].range(b.level) as f64);
                     // Too far from both ends of the way, and a bit more for rounding.
-                    let close = |end| near((sam.0 as f32, sam.1 as f32), end) <= range + EXPOSED as f64 + 1.0;
+                    let close = |end| gap((sam.0 as f32, sam.1 as f32), end) <= range + EXPOSED as f64 + 1.0;
                     if !close(from) && !close(to) {
                         return None;
                     }
                     ahead.iter().find_map(|&(hit, p)| {
-                        let far = near(p, sam);
+                        let far = gap(p, sam);
                         let reached = far / INTERCEPTOR_SPEED <= (hit - self.tick) as f64;
                         (far <= range && reached).then_some((hit, s, p))
                     })
@@ -364,19 +367,9 @@ impl World {
         self.trade.retain(|t| far(t.at()));
         self.warships.retain(|s| far(s.at));
         self.trains.retain(|t| far(t.at()));
-        let mut posts = Vec::new();
-        let (rules, tiles, changed, events) =
-            (&self.rules, &mut self.tiles, &mut self.changed, &mut self.events);
-        self.buildings.retain(|b| {
-            if !far(b.at) {
-                events.push(Event::BuildingLost { at: b.at, by, of: tile::owner(tiles[b.at as usize]) });
-                tiles[b.at as usize] = tile::with_building(tiles[b.at as usize], 0);
-                changed.push(b.at);
-                posts.extend(rules[b.kind].guards.map(|g| (b.at, g.radius)));
-            }
-            far(b.at)
-        });
-        posts.into_iter().for_each(|(at, radius)| self.guard_again(at, radius));
+        for b in self.raze(|b| !far(b.at)) {
+            self.events.push(Event::BuildingLost { at: b.at, by, of: self.owner(b.at) });
+        }
         // Those whose land burned went to nobody.
         for event in &mut self.events[before..] {
             if let Event::BuildingLost { by: razed, .. } = event {

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use crate::formula::Var;
 use crate::math::sigmoid;
-use crate::{Event, Role, Ship, TICKS_PER_SECOND, World, map, ticks};
+use crate::{Event, Ship, TICKS_PER_SECOND, World, map, ticks};
 
 const SHELL_SPEED: u32 = 3;
 const CAPTURE_RANGE: u32 = 5;
@@ -32,8 +32,7 @@ impl Boat {
 pub struct TradeShip {
     pub id: u32,
     pub player: u32,
-    /// The ports' tiles.
-    pub from: u32,
+    /// The port it's headed for.
     pub to: u32,
     pub path: Rc<[u32]>,
     pub step: usize,
@@ -105,6 +104,11 @@ impl World {
         self.tiles[at as usize] & tile::OCEAN != 0
     }
 
+    /// The ocean tile next to a port or a beach.
+    pub(crate) fn dock(&self, at: u32) -> Option<u32> {
+        self.neighbors(at).find(|&n| self.ocean(n))
+    }
+
     /// The ocean around a tile. Straight steps first, so ships don't wander.
     pub(crate) fn sea_steps(&self, at: u32) -> impl Iterator<Item = u32> {
         let (w, x) = (self.width, at % self.width);
@@ -159,7 +163,7 @@ impl World {
         let beach = search.run(to, |t| self.neighbors(t).filter(same_land), |t| self.on_coast(t));
         self.search = search;
         let beach = beach?[0];
-        let start = self.neighbors(beach).find(|&t| self.ocean(t))?;
+        let start = self.dock(beach)?;
         let dock = self.nearest_shore(player, start)?;
         let mut path = self.sea_way(dock, start)?;
         path.insert(0, beach);
@@ -202,7 +206,8 @@ impl World {
         }
         let target = self.owner(at);
         if target == player || self.allied(player, target) {
-            self.players[player as usize].troops += troops * 3 / 4;
+            let kept = 1.0 - self.rules.troops.lost_in_retreat;
+            self.players[player as usize].troops += (troops as f64 * kept) as u64;
             return;
         }
         self.take(at, player);
@@ -227,8 +232,7 @@ impl World {
         if self.lanes.0.len() > 4000 {
             self.lanes.0.clear();
         }
-        let dock = |t: u32| self.neighbors(t).find(|&n| self.ocean(n));
-        let way = dock(to).zip(dock(from)).and_then(|(end, start)| self.sea_way(end, start));
+        let way = self.dock(to).zip(self.dock(from)).and_then(|(end, start)| self.sea_way(end, start));
         let lane: Option<Rc<[u32]>> = way.map(Into::into);
         let back = lane.as_ref().map(|l| l.iter().rev().copied().collect::<Rc<[u32]>>());
         self.lanes.0.insert((to, from), back);
@@ -276,7 +280,6 @@ impl World {
                 self.trade.push(TradeShip {
                     id,
                     player: owner,
-                    from: at,
                     to,
                     path,
                     step: 0,
@@ -380,7 +383,7 @@ impl World {
 
     pub(crate) fn buy_warship(&mut self, player: u32, kind: Ship, at: u32) {
         let Ok(port) = self.can_buy_warship(player, kind, at) else { return };
-        let Some(dock) = self.neighbors(port).find(|&n| self.ocean(n)) else { return };
+        let Some(dock) = self.dock(port) else { return };
         self.players[player as usize].gold -= self.warship_price(player, kind);
         let id = self.id();
         self.warships.push(Warship {
@@ -411,18 +414,17 @@ impl World {
         }
     }
 
-    /// Where a ship of any kind is, by id.
-    fn ship_at(&self, id: u32) -> Option<u32> {
-        let boat = self.boats.iter().find(|b| b.id == id).map(Boat::at);
-        let warship = || self.warships.iter().find(|s| s.id == id).map(|s| s.at);
-        boat.or_else(warship).or_else(|| self.trade.iter().find(|t| t.id == id).map(TradeShip::at))
+    /// Whose ship of any kind this is, and where it is, by id.
+    fn ship(&self, id: u32) -> Option<(u32, u32)> {
+        let boat = self.boats.iter().find(|b| b.id == id).map(|b| (b.player, b.at()));
+        let warship = || self.warships.iter().find(|s| s.id == id).map(|s| (s.player, s.at));
+        let trader = || self.trade.iter().find(|t| t.id == id).map(|t| (t.player, t.at()));
+        boat.or_else(warship).or_else(trader)
     }
 
     /// Whose ship of any kind this is, by id.
     pub fn ship_owner(&self, id: u32) -> Option<u32> {
-        let boat = self.boats.iter().find(|b| b.id == id).map(|b| b.player);
-        let warship = || self.warships.iter().find(|s| s.id == id).map(|s| s.player);
-        boat.or_else(warship).or_else(|| self.trade.iter().find(|t| t.id == id).map(|t| t.player))
+        self.ship(id).map(|s| s.0)
     }
 
     /// The best target in sight: boats, then warships, then boats that a shell is about to sink,
@@ -484,13 +486,13 @@ impl World {
         if ship.health >= max_health || port.is_none() {
             ship.docking = false;
         } else if ship.health < 0.75 * max_health && self.tick >= ship.ordered && !ship.docking {
-            ship.docking = port.is_some();
+            ship.docking = true;
             ship.path.clear();
         }
         let prey = self.prey(ship);
         ship.prey = prey.map(|p| p.1);
         if let Some((rank, id)) = prey {
-            let at = self.ship_at(id).expect("just seen");
+            let at = self.ship(id).expect("just seen").1;
             if rank < 2 && self.tick >= ship.loaded {
                 let lands = self.tick + self.distance(ship.at, at).isqrt() / SHELL_SPEED + 1;
                 let power = damage * (1.0 + 0.125 * self.roll(ship.id, 50, 5) as f64);
@@ -519,8 +521,7 @@ impl World {
         }
         if ship.path.is_empty() {
             let goal = if ship.docking {
-                port.filter(|&p| self.distance(p, ship.at) > 5 * 5)
-                    .and_then(|p| self.neighbors(p).find(|&n| self.ocean(n)))
+                port.filter(|&p| self.distance(p, ship.at) > 5 * 5).and_then(|p| self.dock(p))
             } else {
                 self.patrol_point(ship)
             };
@@ -557,9 +558,8 @@ impl World {
         let Some(port) = self.nearest_port(ship.player, ship.at) else { return };
         let Some(i) = self.trade.iter().position(|t| t.id == prey) else { return };
         let at = self.trade[i].at();
-        let Some(dock) = self.neighbors(port).find(|&n| self.ocean(n)) else { return };
-        let mut way = self.heading(at, dock);
-        way.push(at);
+        let Some(dock) = self.dock(port) else { return };
+        let mut way = self.sea_way(at, dock).unwrap_or_else(|| vec![at]);
         way.reverse();
         let t = &mut self.trade[i];
         (t.player, t.to, t.captured) = (ship.player, port, true);
@@ -570,7 +570,7 @@ impl World {
     fn land_shells(&mut self) {
         let mut shells = std::mem::take(&mut self.shells);
         shells.retain_mut(|s| {
-            s.to = self.ship_at(s.ship).unwrap_or(s.to);
+            s.to = self.ship(s.ship).map_or(s.to, |ship| ship.1);
             if self.tick < s.lands {
                 return true;
             }
@@ -595,10 +595,8 @@ impl World {
                     worth = 50;
                 }
             }
-            if let Some(i) = self.warships.iter().position(|w| w.id == s.by) {
-                let mut ship = self.warships.remove(i);
+            if let Some(ship) = self.warships.iter_mut().find(|w| w.id == s.by) {
                 ship.credit(worth);
-                self.warships.insert(i, ship);
             }
             false
         });
@@ -609,9 +607,5 @@ impl World {
     pub fn troops_away(&self, player: u32) -> u64 {
         let attacks = self.attacks.iter().filter(|a| a.player == player).map(|a| a.troops as u64);
         attacks.chain(self.boats.iter().filter(|b| b.player == player).map(|b| b.troops)).sum()
-    }
-
-    pub fn role(&self, player: u32) -> Role {
-        self.players[player as usize].role
     }
 }

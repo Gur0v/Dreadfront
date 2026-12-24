@@ -176,13 +176,13 @@ impl World {
         self.players.iter().any(|p| p.role == Role::Human && !p.spawned)
     }
 
-    /// Humans can't attack each other or nations just after the start, and nobody can nuke.
+    /// Just after the start, humans and nations can't attack each other, and nobody can nuke.
     pub fn immune(&self) -> bool {
         self.tick < ticks(self.rules.game.truce_seconds)
     }
 
     /// Applies the orders, then advances the world one tick. Invalid orders are ignored:
-    /// they come from other machines.
+    /// the interface, the AI and mods may all send some.
     pub fn step(&mut self, orders: &[Order]) {
         for &order in orders {
             if let Order::Spawn { player, at } = order {
@@ -354,7 +354,11 @@ impl World {
 
     /// Whether the order can name this player.
     pub fn is_player(&self, player: u32) -> bool {
-        player != tile::NOBODY && self.players.get(player as usize).is_some_and(super::player::Player::alive)
+        player != tile::NOBODY && self.players.get(player as usize).is_some_and(Player::alive)
+    }
+
+    pub fn role(&self, player: u32) -> Role {
+        self.players[player as usize].role
     }
 
     /// The tiles around the corner above and left of `at`.
@@ -393,8 +397,6 @@ impl World {
                 self.take(t, player);
             }
         }
-        // The clicked tile itself can only be missed on a map this small.
-        self.take(at, player);
         let role = self.rules.role(self.players[player as usize].role);
         let troops = self.difficulty.pick(role.start_troops);
         let p = &mut self.players[player as usize];

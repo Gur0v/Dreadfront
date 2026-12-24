@@ -120,9 +120,9 @@ impl Looks {
         match world.role(player) {
             _ if player == me => "You".into(),
             Role::Human => format!("Player {player}"),
-            // The lengths share no factor, so names only repeat after all pairs are used.
             Role::Nation if !self.names.nations.is_empty() => Self::given(&self.names.nations, world, player),
             Role::Tribe if !self.names.tribes.is_empty() => Self::given(&self.names.tribes, world, player),
+            // The lengths share no factor, so names only repeat after all pairs are used.
             Role::Nation => format!("{}{}", FIRST[i % FIRST.len()], LAST[i % LAST.len()]),
             Role::Tribe => format!("{} {}", HIDE[i % HIDE.len()], BEAST[i % BEAST.len()]),
         }
@@ -231,7 +231,7 @@ pub fn place_names(looks: &Looks, world: &World, labels: &mut Vec<Label>, me: u3
                 _ => above[x].1 + 1,
             };
             let mut start = x as u32;
-            while let Some((from, tall)) = open.pop_if(|o| o.1 >= height.max(1) || height == 0) {
+            while let Some((from, tall)) = open.pop_if(|o| o.1 >= height) {
                 let wide = x as u32 - from;
                 if wide * tall > best[last as usize].0 {
                     best[last as usize] = (wide * tall, from, y + 1 - tall, wide, tall);
@@ -250,21 +250,20 @@ pub fn place_names(looks: &Looks, world: &World, labels: &mut Vec<Label>, me: u3
         }
         open.clear();
     }
-    let first = labels.is_empty();
     labels.resize(world.players.len(), Label::default());
     for (id, (label, b)) in labels.iter_mut().zip(best).enumerate() {
         if b.0 == 0 {
             label.to_size = 0.0;
             continue;
         }
-        let letters = looks.name(world, id as u32, me).len() as f32;
+        let letters = looks.name(world, id as u32, me).chars().count() as f32;
         let (wide, tall) = ((b.3 * STEP) as f32, (b.4 * STEP) as f32);
         let room = (2.0 * wide / letters).min(tall / 3.0);
         let middle = Vec2::new((b.1 * STEP) as f32 + wide / 2.0, (b.2 * STEP) as f32 + tall / 2.0);
         label.to = middle - Vec2::new(0.0, room / 3.0);
         let size = (0.4 * room).floor().max(4.0) * (room / 4.0).min(3.0);
         label.to_size = size.min(1.6 * wide / letters);
-        if first || label.size == 0.0 {
+        if label.size == 0.0 {
             (label.at, label.size) = (label.to, label.to_size);
         }
     }

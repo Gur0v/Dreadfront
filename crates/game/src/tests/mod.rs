@@ -80,12 +80,7 @@ impl Game {
         let world = World::new(rules, 768, 384, 9, Difficulty::Easy, &roles);
         let mut game = Self::with(world);
         game.paint();
-        let open = |t: &u32| {
-            let w = &game.world;
-            let free = |t: u32| tile::is_land(w.tiles[t as usize]) && w.owner(t) == tile::NOBODY;
-            (0..15).all(|d| free(t + d) && free(t - d) && free(t + d * 768) && free(t - d * 768))
-        };
-        let home = (768 * 60..768 * 320).find(open).expect("room to start");
+        let home = room(&game.world, 60);
         game.look_at(home, 4.0);
         game.click_at(game.spot(home));
         game.run(0.2);
@@ -108,4 +103,14 @@ impl Game {
     fn next_look(&mut self) {
         self.run(3.5);
     }
+}
+
+/// The first tile with free land all around, this many rows from the edges.
+fn room(world: &World, margin: u32) -> u32 {
+    let w = world.width;
+    let free = |t: u32| {
+        world.tiles.get(t as usize).is_some_and(|&t| tile::is_land(t) && tile::owner(t) == tile::NOBODY)
+    };
+    let open = |t: &u32| (0..15).all(|d| free(t + d) && free(t - d) && free(t + d * w) && free(t - d * w));
+    (w * margin..w * (world.height - margin)).find(open).expect("room to start")
 }

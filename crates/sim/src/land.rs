@@ -2,7 +2,7 @@
 
 use wide::u32x8;
 
-use crate::{Event, Role, World};
+use crate::{Event, World, map};
 
 /// The number of tiles that [`owned`] looks at.
 const LANES: usize = 16;
@@ -58,15 +58,7 @@ impl World {
     }
 
     pub fn neighbors(&self, at: u32) -> impl Iterator<Item = u32> + use<> {
-        let (w, x, y) = (self.width, at % self.width, at / self.width);
-        [
-            (x > 0).then(|| at - 1),
-            (x + 1 < w).then_some(at + 1),
-            (y > 0).then(|| at - w),
-            (y + 1 < self.height).then_some(at + w),
-        ]
-        .into_iter()
-        .flatten()
+        map::neighbors(at, self.width, self.tiles.len() as u32)
     }
 
     /// Land next to the player's that isn't theirs, with its owner. Tiles can repeat.
@@ -166,12 +158,7 @@ impl World {
         let p = &mut self.players[loser as usize];
         let gold = std::mem::take(&mut p.gold);
         p.troops = 0;
-        let loot = match p.role {
-            _ if winner == tile::NOBODY => 0,
-            Role::Human if p.attacked => gold / 2,
-            Role::Human => 0,
-            _ => gold,
-        };
+        let loot = if winner == tile::NOBODY { 0 } else { gold };
         self.players[winner as usize].gain(loot);
         self.boats.retain(|b| b.player != loser);
         self.warships.retain(|s| s.player != loser);

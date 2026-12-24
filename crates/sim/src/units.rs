@@ -233,20 +233,26 @@ impl World {
         }
     }
 
+    /// Takes buildings off the map and returns them.
+    pub(crate) fn raze(&mut self, gone: impl Fn(&Building) -> bool) -> Vec<Building> {
+        let razed: Vec<Building> = self.buildings.extract_if(.., |b| gone(b)).collect();
+        for b in &razed {
+            let tile = &mut self.tiles[b.at as usize];
+            *tile = tile::with_building(*tile, 0);
+            self.changed.push(b.at);
+        }
+        for b in &razed {
+            if let Some(guards) = self.rules[b.kind].guards {
+                self.guard_again(b.at, guards.radius);
+            }
+        }
+        razed
+    }
+
     /// Finishes demolitions and counts everyone's levels.
     pub(crate) fn count_buildings(&mut self) {
-        let mut posts = Vec::new();
-        let (tick, rules, tiles, changed) = (self.tick, &self.rules, &mut self.tiles, &mut self.changed);
-        self.buildings.retain(|b| {
-            let stays = b.gone.is_none_or(|gone| tick < gone);
-            if !stays {
-                tiles[b.at as usize] = tile::with_building(tiles[b.at as usize], 0);
-                changed.push(b.at);
-                posts.extend(rules[b.kind].guards.map(|g| (b.at, g.radius)));
-            }
-            stays
-        });
-        posts.into_iter().for_each(|(at, radius)| self.guard_again(at, radius));
+        let tick = self.tick;
+        self.raze(|b| b.gone.is_some_and(|gone| tick >= gone));
         for p in &mut self.players {
             p.levels.fill(0);
             p.finished.fill(0);
@@ -308,8 +314,7 @@ impl World {
 
     /// Whether ships can reach the land tile.
     pub(crate) fn on_coast(&self, at: u32) -> bool {
-        tile::is_land(self.tiles[at as usize])
-            && self.neighbors(at).any(|n| self.tiles[n as usize] & tile::OCEAN != 0)
+        tile::is_land(self.tiles[at as usize]) && self.dock(at).is_some()
     }
 
     pub(crate) fn earn(&mut self, player: u32, at: u32, gold: u64) {

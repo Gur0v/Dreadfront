@@ -108,7 +108,7 @@ fn planners_post_warships_where_others_trade() {
     for id in 0..8 {
         let path = vec![at(125, 40 + id); 50].into();
         let to = at(130, 5);
-        w.trade.push(TradeShip { id, player: 2, from: 0, to, path, step: 0, sailed: 30, captured: false });
+        w.trade.push(TradeShip { id, player: 2, to, path, step: 0, sailed: 30, captured: false });
     }
     let order = hunt(&mut w);
     assert!(matches!(order, Some(Order::Warship { at: to, .. }) if to % W == 125), "{order:?}");
@@ -202,4 +202,55 @@ fn friends_over_the_sea_extend_too() {
     w.ally(1, 2);
     run(&mut w, 60);
     assert!(w.alliance(1, 2).is_some_and(|a| a.ends > ends));
+}
+
+#[test]
+fn small_landings_take_ports() {
+    let mut w = cold_war();
+    let port = w.buildings.iter().find(|b| b.kind == Kind::PORT && w.owner(b.at) == 2).map(|b| b.at);
+    let port = port.unwrap_or_else(|| {
+        let beach = w.edge(2).find(|&t| w.on_coast(t)).expect("a beach");
+        w.build(2, Kind::PORT, beach);
+        w.buildings.last().expect("a port").at
+    });
+    let Some(Order::Boat { player: 1, to, troops }) = w.seize(1) else { panic!("no landing") };
+    assert_eq!((to, troops), (port, w.max_troops(1) / 100));
+    w.sail(1, to, troops);
+    run(&mut w, 300);
+    assert_eq!(w.owner(port), 1);
+}
+
+/// Gives player 1 the orders a nation would, at the moment nations get theirs.
+struct Stand;
+
+impl Script for Stand {
+    fn name(&self) -> &'static str {
+        "Stand"
+    }
+
+    fn orders(&mut self, world: &mut World, orders: &mut Vec<Order>) -> Result<(), String> {
+        orders.extend(world.think(1));
+        Ok(())
+    }
+}
+
+/// A human who plays like a nation gets the very match that nation would.
+#[test]
+fn nobody_can_tell_humans_from_nations() {
+    let roles = [vec![Role::Nation; 6], vec![Role::Tribe; 12]].concat();
+    // A truce long enough for neighbors to meet.
+    let mut rules = Rules::base();
+    std::rc::Rc::make_mut(&mut rules).game.truce_seconds = 60.0;
+    for seed in 0..4 {
+        let [nation, human] = [Role::Nation, Role::Human].map(|role| {
+            let mut w = World::new(rules.clone(), 512, 256, seed, Difficulty::Impossible, &roles);
+            w.players[1].role = role;
+            if role == Role::Human {
+                w.scripts = vec![Some(Box::new(Stand))];
+            }
+            run(&mut w, 3000);
+            (w.checksum(), w.players.swap_remove(1).opinions)
+        });
+        assert_eq!(human, nation, "seed {seed}");
+    }
 }

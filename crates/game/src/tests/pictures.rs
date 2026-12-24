@@ -5,7 +5,6 @@ use winit::keyboard::KeyCode;
 
 use crate::game::{Action, Game, ME, Tool};
 use crate::mods::Mods;
-use crate::render::tests::{canvas, gpu, pixels};
 
 /// Draws a start, and a late match with everything in it.
 #[test]
@@ -144,4 +143,59 @@ fn draws_the_panels() {
 #[test]
 fn the_window_icon_decodes() {
     crate::app::icon();
+}
+
+fn gpu() -> (wgpu::Device, wgpu::Queue) {
+    pollster::block_on(async {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = instance.request_adapter(&Default::default()).await.expect("a GPU");
+        adapter.request_device(&Default::default()).await.unwrap()
+    })
+}
+
+fn canvas(device: &wgpu::Device, (width, height): (u32, u32)) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
+/// The canvas as RGBA bytes, also saved as `$DREADFRONT_SHOTS/<name>.ppm` if that's set.
+fn pixels(device: &wgpu::Device, queue: &wgpu::Queue, canvas: &wgpu::Texture, name: &str) -> Vec<u8> {
+    let (width, height) = (canvas.width(), canvas.height());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: width as u64 * height as u64 * 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        canvas.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: None,
+            },
+        },
+        canvas.size(),
+    );
+    queue.submit([encoder.finish()]);
+    buffer.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let pixels = buffer.get_mapped_range(..).unwrap().to_vec();
+    if let Ok(dir) = std::env::var("DREADFRONT_SHOTS") {
+        let mut ppm = format!("P6 {width} {height} 255\n").into_bytes();
+        ppm.extend(pixels.chunks(4).flat_map(|p| &p[..3]));
+        std::fs::write(format!("{dir}/{name}.ppm"), ppm).unwrap();
+    }
+    pixels
 }

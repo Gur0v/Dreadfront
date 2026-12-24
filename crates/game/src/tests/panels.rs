@@ -197,17 +197,6 @@ fn the_mouse_only_points_at_what_it_is_over() {
     }
 }
 
-#[test]
-fn shift_and_the_wheel_change_the_share_by_how_far_it_turns() {
-    let mut game = Game::playing();
-    let before = game.share;
-    game.key(KeyCode::ShiftLeft, true);
-    game.wheel(0.0);
-    assert_eq!(game.share, before);
-    game.wheel(1.0);
-    assert_eq!(game.share, before + 10);
-}
-
 /// In windows of every size, no panel lies on another.
 #[test]
 fn panels_never_overlap() {

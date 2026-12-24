@@ -139,7 +139,10 @@ impl World {
         }
         let mut scripts = std::mem::take(&mut self.scripts);
         // The lower mod wins, as everywhere.
-        let theirs = scripts.iter_mut().rev().flatten().find_map(|s| s.think(self, player));
+        let theirs = scripts.iter_mut().enumerate().rev().find_map(|(i, slot)| {
+            self.running = i as u8;
+            slot.as_mut()?.think(self, player)
+        });
         self.scripts = scripts;
         theirs.unwrap_or_else(|| self.think(player))
     }

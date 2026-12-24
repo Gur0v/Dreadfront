@@ -71,7 +71,7 @@ fn terrain(t: u32, shore: bool, open: f32, view: &View) -> Vec3 {
         let up = (height - tile::SEA) as f32 / 255.0;
         view.plains.truncate() - vec3(0.0, up, 0.0)
     } else if height < tile::MOUNTAIN {
-        view.highland.truncate() + 2.0 * (height - tile::HIGHLAND) as f32 * 0.5 / 255.0
+        view.highland.truncate() + (height - tile::HIGHLAND) as f32 / 255.0
     } else {
         view.mountain.truncate() + ((height - tile::MOUNTAIN) as f32 / 4.0).min(15.0) / 255.0
     }

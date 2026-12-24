@@ -53,7 +53,7 @@ pub fn draw(p: &mut Painter, game: &Game) {
     } else if game.me().alive() {
         let (control, hovered) = hud.control();
         top = hud.attacks(control);
-        tip = hovered.map(|(tool, key, x)| (tool, key, x, top));
+        tip = hovered;
     }
     if !spawning {
         let below = hud.leaderboard();
@@ -66,7 +66,7 @@ pub fn draw(p: &mut Painter, game: &Game) {
     hud.info();
     hud.events(top);
     hud.messages();
-    if let Some((tool, key, x, top)) = tip {
+    if let Some((tool, key, x)) = tip {
         hud.tip(tool, key, x, top);
     }
 }
@@ -116,12 +116,8 @@ impl Hud<'_> {
         self.game.menu.is_none() && Rect::new(x, y, x + w, y + h).contains(self.mouse)
     }
 
-    /// A clickable area; tells whether the mouse is on it.
-    fn button(&mut self, x: f64, y: f64, w: f64, h: f64, action: Action) -> bool {
-        self.press((x, y, w, h), INK, action)
-    }
-
-    /// The same, with the color that shows on it.
+    /// A clickable area, with the color that shows on it under the mouse. Tells whether the mouse
+    /// is on it.
     fn press(&mut self, (x, y, w, h): (f64, f64, f64, f64), shade: Color, action: Action) -> bool {
         let area = self.rect(x, y, w, h);
         self.p.hits.push((area, action));

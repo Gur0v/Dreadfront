@@ -6,5 +6,6 @@ happen.
 
 I only fix the newest version on `main`. I work on Dreadfront in my spare time, so it can take me a few days to answer.
 
-The game doesn't connect to the internet. If there's a problem, it's most likely in a library the game uses or in how
-the game is built.
+The game doesn't connect to the internet, but it opens mods made by strangers. A mod without a native library must not
+be able to reach your files, crash the game or freeze it, so please report it if one can. Native mods can do anything
+once you've said you trust them; only getting around that question is a bug.

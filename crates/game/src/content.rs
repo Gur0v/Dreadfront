@@ -15,7 +15,6 @@ use vello::kurbo::{Affine, BezPath, Cap, Join, Stroke, StrokeOpts};
 use vello::peniko::Fill;
 
 use crate::code::Code;
-use crate::ui::paint::Icon;
 
 const MOST_ICON_BYTES: usize = 64 * 1024;
 /// A minute of stereo.
@@ -137,8 +136,7 @@ impl Content {
             let wrong = |why: String| format!("{path}: {why}");
             if let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) {
                 content.icons.push((name.to_owned(), icon(bytes).map_err(wrong)?));
-            } else if let Some(name) = path.strip_prefix("sounds/") {
-                let name = name.rsplit_once('.').map_or(name, |n| n.0);
+            } else if let Some(name) = path.strip_prefix("sounds/").and_then(|p| p.strip_suffix(".wav")) {
                 let sound = sound(bytes).map_err(wrong)?;
                 samples += sound.clone().count();
                 if samples > MOST_SAMPLES_IN_ALL {
@@ -185,13 +183,6 @@ impl Content {
     }
 }
 
-impl Icon {
-    /// One that isn't the game's, by a number made from its name.
-    pub fn added(name: &str) -> Self {
-        Self::Added(name.bytes().fold(0x811c_9dc5, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)))
-    }
-}
-
 /// An SVG in one color: its fills, and its strokes as outlines.
 fn icon(bytes: &[u8]) -> Result<Shape, String> {
     if bytes.len() > MOST_ICON_BYTES {
@@ -208,12 +199,11 @@ fn icon(bytes: &[u8]) -> Result<Shape, String> {
     if text.contains("<!ENTITY") {
         return Err("icons can't have entities".into());
     }
-    let mut options = usvg::Options::default();
     let mut resolvers = usvg::Resolvers::default();
     resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
     resolvers.image_href.resolve_data = Box::new(|_, _, _, _| None);
-    options.resources_dir = None;
-    let tree = usvg::Tree::from_str(text, &options, &resolvers).map_err(|e| e.to_string())?;
+    let tree =
+        usvg::Tree::from_str(text, &usvg::Options::default(), &resolvers).map_err(|e| e.to_string())?;
     let (w, h) = (tree.size().width() as f64, tree.size().height() as f64);
     let fit = Affine::scale(2.0 / w.max(h)) * Affine::translate((-w / 2.0, -h / 2.0));
     let mut shape = Vec::new();

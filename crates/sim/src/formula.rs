@@ -163,6 +163,11 @@ struct Parser<'a> {
     depth: u32,
 }
 
+/// Mods are written by strangers: no formula gets deep enough to run out of stack.
+fn count(terms: u32) -> Result<u32, String> {
+    if terms < 50 { Ok(terms + 1) } else { Err("too many parts".into()) }
+}
+
 impl Parser<'_> {
     fn peek(&mut self) -> Option<u8> {
         let text = self.text.as_bytes();
@@ -195,7 +200,7 @@ impl Parser<'_> {
         let mut terms = 0;
         while let Some(sign) = self.eat(b"+-") {
             left = Expr::Two(sign, Box::new(left), Box::new(self.product()?));
-            terms = self.count(terms)?;
+            terms = count(terms)?;
         }
         Ok(left)
     }
@@ -205,20 +210,14 @@ impl Parser<'_> {
         let mut terms = 0;
         while let Some(sign) = self.eat(b"*/") {
             left = Expr::Two(sign, Box::new(left), Box::new(self.signed()?));
-            terms = self.count(terms)?;
+            terms = count(terms)?;
         }
         Ok(left)
     }
 
-    /// Mods are written by strangers: no formula gets deep enough to run out of stack.
-    #[expect(clippy::unused_self, reason = "reads better next to the others")]
-    fn count(&self, terms: u32) -> Result<u32, String> {
-        if terms < 50 { Ok(terms + 1) } else { Err("too many parts".into()) }
-    }
-
     /// A minus applies after a power: -2 ^ 2 is -4.
     fn signed(&mut self) -> Result<Expr, String> {
-        self.depth = self.count(self.depth)?;
+        self.depth = count(self.depth)?;
         let expr = if self.eat(b"-").is_some() {
             Expr::Negative(Box::new(self.signed()?))
         } else {

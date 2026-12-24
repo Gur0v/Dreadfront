@@ -5,7 +5,7 @@ use sim::{Order, TICKS_PER_SECOND};
 use crate::game::{Action, ME};
 use crate::ui::paint::{CENTER, HOSTILE, INK, LEFT, MUTED, RIGHT};
 
-use super::{GAP, Hud, RADIUS, WIDTH};
+use super::{GAP, Hud, WIDTH};
 
 /// The width of the alliance offers and the events.
 const EVENTS: f64 = 384.0;
@@ -84,14 +84,13 @@ impl Hud<'_> {
         let (x, y) = (x + WIDTH / 2.0, y + self.info_height() + GAP + 20.0);
         if let Some(line) = self.headline() {
             let wide = self.p.width(line, 20.0) + 32.0;
-            self.p.panel(self.rect(x - wide / 2.0, y - 20.0, wide, 40.0), RADIUS, self.s);
+            self.panel(x - wide / 2.0, y - 20.0, wide, 40.0);
             self.strong(line, 20.0, x, y, CENTER, INK);
         }
         if let Some((toast, _)) = self.game.toast {
             let wide = self.p.width(toast, 14.0) + 32.0;
             let y = y + 48.0;
-            let area = self.rect(x - wide / 2.0, y - 16.0, wide, 32.0);
-            self.p.panel(area, RADIUS, self.s);
+            self.panel(x - wide / 2.0, y - 16.0, wide, 32.0);
             self.text(toast, 14.0, x, y, CENTER, HOSTILE);
         }
     }

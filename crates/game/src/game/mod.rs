@@ -55,7 +55,6 @@ pub struct Game {
     fly: Option<Vec2>,
     pub mouse: Vec2,
     press: Option<Press>,
-    moved: f32,
     /// The window's size and scale.
     pub screen: Vec2,
     pub scale: f64,
@@ -138,7 +137,6 @@ impl Game {
             fly: None,
             mouse: Vec2::ZERO,
             press: None,
-            moved: 0.0,
             screen: Vec2::new(1600.0, 900.0),
             scale: 1.0,
             held: HashSet::new(),

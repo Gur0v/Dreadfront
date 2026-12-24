@@ -92,7 +92,6 @@ fn warships_split_up_to_chase_trade_ships() {
     let trader = |id, x| TradeShip {
         id,
         player: 2,
-        from: 0,
         to: at(130, 5),
         path: vec![at(x, 60); 50].into(),
         step: 0,
@@ -143,4 +142,17 @@ fn ships_find_the_way_the_slow_search_does() {
         let slow = units::Search::new(w.tiles.len()).run(from, |t| w.sea_steps(t), |t| t == to).unwrap();
         assert!(way.len() * 10 <= slow.len() * 13 + 40, "{} steps, {} at best", way.len(), slow.len());
     }
+}
+
+#[test]
+fn mods_set_what_a_recalled_boat_loses() {
+    let mut w = humans();
+    std::rc::Rc::make_mut(&mut w.rules).troops.lost_in_retreat = 0.0;
+    fill(&mut w, 1, 92..100, 55..65);
+    w.sail(1, at(170, 60), 10_000);
+    let (boat, home) = (w.boats[0].id, w.players[1].troops);
+    (0..10).for_each(|_| w.move_boats());
+    w.recall(1, boat);
+    (0..30).for_each(|_| w.move_boats());
+    assert_eq!((w.boats.len(), w.players[1].troops), (0, home + 10_000));
 }

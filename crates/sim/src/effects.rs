@@ -1,12 +1,10 @@
 //! What mods can make happen in a match. Their text files and their code use the same things.
 
-use std::ops::Range;
-
 use serde::Deserialize;
 
 use crate::formula::{Formula, Var};
-use crate::rules::{ActionRules, MOST};
-use crate::{Event, Kind, TICKS_PER_SECOND, Weapon, World, ticks};
+use crate::rules::{ActionRules, MOST, knows, within};
+use crate::{Event, Kind, Weapon, World, ticks};
 
 /// Blasts that mods set off for free, in one tick.
 const MOST_BLASTS: u32 = 20;
@@ -16,6 +14,9 @@ const MOST_PARTS: usize = 2000;
 const MOST_BOOSTS: usize = 100;
 /// Messages nobody has read yet, and markers on the map.
 const MOST_SHOWN: usize = 200;
+
+/// Of a panel.
+pub const MOST_LINES: usize = 12;
 
 /// What a boost changes, as so many times what it would be.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -230,30 +231,21 @@ impl Effect {
 
     /// Checks one effect of something that may have a target and a place.
     pub(crate) fn check(&self, target: bool, place: bool) -> Result<(), String> {
-        for (formula, name) in [(&self.troops, "troops"), (&self.gold, "gold")] {
-            if let Some(stranger) = formula.stranger(&[Var::Most, Var::Troops, Var::Gold, Var::Tiles]) {
-                return Err(format!("does.{name} can't use `{stranger}`"));
-            }
-        }
+        let known = [Var::Most, Var::Troops, Var::Gold, Var::Tiles];
+        knows(&self.troops, &known, "does.troops")?;
+        knows(&self.gold, &known, "does.gold")?;
         if self.to == Whom::Target && !target {
             return Err("does.to can't be \"target\" here: there is no one on the other side".into());
         }
         if self.needs_place() && !place {
             return Err("does can't use build, blast or mark here: there is no place for them".into());
         }
-        let within = |n: f64, range: Range<f64>, what: &str| {
-            // Written so that it also catches what isn't a number.
-            if n >= range.start && n <= range.end {
-                return Ok(());
-            }
-            Err(format!("does.{what} is {n}, but has to be from {} to {}", range.start, range.end))
-        };
         if let Some(boost) = self.boost {
-            within(boost.times, 0.01..100.0, "boost.times")?;
-            within(boost.seconds, 0.1..36_000.0, "boost.seconds")?;
+            within(boost.times, 0.01, 100.0, "does.boost.times")?;
+            within(boost.seconds, 0.1, 36_000.0, "does.boost.seconds")?;
         }
         if let Some(mark) = &self.mark {
-            within(mark.seconds, 0.1..3600.0, "mark.seconds")?;
+            within(mark.seconds, 0.1, 3600.0, "does.mark.seconds")?;
         }
         let texts = [self.say.as_deref(), self.mark.as_ref().map(|m| &*m.text)];
         if texts.into_iter().flatten().any(|t| t.chars().count() > 80 || t.contains(char::is_control)) {
@@ -573,7 +565,7 @@ impl World {
         if lines.is_empty() || !self.is_player(player) {
             return;
         }
-        let lines = lines.iter().take(12).map(|l| match l {
+        let lines = lines.iter().take(MOST_LINES).map(|l| match l {
             Line::Text(text) => Line::Text(line(text, 60)),
             Line::Value(name, value) => Line::Value(line(name, 40), line(value, 24)),
             Line::Bar(name, full) => {
@@ -597,10 +589,5 @@ impl World {
         let tick = self.tick;
         self.strikes = 0;
         self.markers.retain(|m| tick < m.until);
-    }
-
-    /// The same moment on every machine, as seconds since the match began.
-    pub fn seconds(&self) -> f64 {
-        self.tick as f64 / TICKS_PER_SECOND as f64
     }
 }

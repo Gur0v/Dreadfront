@@ -40,7 +40,7 @@ impl Hud<'_> {
                 self.block(left + GAP, y, wide - 2.0 * GAP, 28.0, RAISED);
             }
             if let Some(label) = self.game.labels.get(id as usize) {
-                self.button(left + GAP, y, wide - 2.0 * GAP, 28.0, Action::Go(label.at));
+                self.press((left + GAP, y, wide - 2.0 * GAP, 28.0), INK, Action::Go(label.at));
             }
             let middle = y + 14.0;
             self.text(&(rank + 1).to_string(), 13.0, left + 36.0, middle, RIGHT, MUTED);

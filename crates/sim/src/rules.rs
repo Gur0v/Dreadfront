@@ -453,9 +453,6 @@ impl Stack {
     /// Puts a mod's file on top. Also returns which of the settings below it replaced; those it
     /// only scaled aren't among them.
     pub fn add(&mut self, file: &str) -> Result<Vec<String>, String> {
-        if file.len() > 1_000_000 {
-            return Err("the file is larger than a megabyte".into());
-        }
         let mut replaced = Vec::new();
         let file: Table = file.parse().map_err(|e: toml::de::Error| e.to_string().trim_end().to_owned())?;
         merge(&mut self.0, file, "", &mut replaced);
@@ -490,13 +487,14 @@ fn merge(old: &mut Table, new: Table, path: &str, replaced: &mut Vec<String>) {
 
 /// What "x0.5", "+50" or "-50" makes of a number or a formula.
 fn change(before: &Value, by: &str) -> Option<Value> {
-    let (sign, by) = (by.chars().next()?, by.get(1..)?);
+    let (sign, digits) = (by.chars().next()?, by.get(1..)?);
     let sign = if sign == 'x' { '*' } else { sign };
-    if !matches!(sign, '*' | '+' | '-') || by.contains(|c: char| !c.is_ascii_digit() && c != '.' && c != '_')
+    if !matches!(sign, '*' | '+' | '-')
+        || digits.contains(|c: char| !c.is_ascii_digit() && c != '.' && c != '_')
     {
         return None;
     }
-    let amount: f64 = by.replace('_', "").parse().ok()?;
+    let amount: f64 = digits.replace('_', "").parse().ok()?;
     let apply = |n: f64| match sign {
         '*' => n * amount,
         '+' => n + amount,
@@ -507,12 +505,10 @@ fn change(before: &Value, by: &str) -> Option<Value> {
         Value::Integer(n) => Value::Integer(apply(*n as f64).round() as i64),
         Value::Float(n) => Value::Float(apply(*n)),
         // Names and the like are only ever replaced.
-        Value::String(text) if Formula::read(text).is_ok() => Value::String(format!("({text}) {sign} {by}")),
-        Value::Array(each) => Value::Array(
-            each.iter()
-                .map(|n| change(n, &format!("{}{by}", if sign == '*' { 'x' } else { sign })))
-                .collect::<Option<_>>()?,
-        ),
+        Value::String(text) if Formula::read(text).is_ok() => {
+            Value::String(format!("({text}) {sign} {digits}"))
+        }
+        Value::Array(each) => Value::Array(each.iter().map(|n| change(n, by)).collect::<Option<_>>()?),
         _ => return None,
     })
 }
@@ -573,7 +569,7 @@ fn plain(error: &toml::de::Error) -> String {
 }
 
 /// Says what's wrong unless the number is in range.
-fn within<T: Copy + PartialOrd + std::fmt::Display>(
+pub(crate) fn within<T: Copy + PartialOrd + std::fmt::Display>(
     n: T,
     least: T,
     most: T,
@@ -587,7 +583,7 @@ fn within<T: Copy + PartialOrd + std::fmt::Display>(
     }
 }
 
-fn knows(formula: &Formula, vars: &[Var], what: &str) -> Result<(), String> {
+pub(crate) fn knows(formula: &Formula, vars: &[Var], what: &str) -> Result<(), String> {
     match formula.stranger(vars) {
         Some(name) => Err(format!("{what} can't use `{name}`")),
         None => Ok(()),

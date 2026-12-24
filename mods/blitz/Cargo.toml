@@ -14,7 +14,6 @@ doc = false
 
 [dependencies]
 sim = { path = "../../crates/sim" }
-tile = { path = "../../crates/tile" }
 
 [dev-dependencies]
 native = { path = "../../crates/native" }

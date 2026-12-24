@@ -162,7 +162,6 @@ fn about_player(world: &World, id: u32, what: u32) -> i64 {
         },
         5 => p.home as i64,
         6 => p.center().map_or(-1, |(x, y)| (y * world.width + x) as i64),
-        7 => world.troops_away(id) as i64,
         _ => 0,
     }
 }
@@ -253,7 +252,7 @@ fn link(to: &mut Linker<Host>) -> Result<(), Error> {
     to.func_wrap(NAMES, "height", |game: Game| game.data().world.height)?;
     to.func_wrap(NAMES, "players", |game: Game| game.data().world.players.len() as u32 - 1)?;
     to.func_wrap(NAMES, "player", |mut game: Game, id: u32, what: u32| {
-        charge(&mut game, if what == 7 { 1000 } else { 100 })?;
+        charge(&mut game, 100)?;
         Ok::<_, Error>(about_player(&game.data().world, id, what))
     })?;
     to.func_wrap(NAMES, "tile", |game: Game, at: u32| {
@@ -407,7 +406,7 @@ fn link(to: &mut Linker<Host>) -> Result<(), Error> {
 
 impl Host {
     fn add(&mut self, line: Line) {
-        if self.lines.len() < 20 {
+        if self.lines.len() < sim::MOST_LINES {
             self.lines.push(line);
         }
     }

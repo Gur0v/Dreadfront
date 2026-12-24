@@ -25,7 +25,7 @@ pub(crate) struct Scene {
     /// The player's own tiles along every border and coast.
     edge: Vec<u32>,
     pub(crate) coastal: bool,
-    /// Everyone across the borders who isn't an ally. Fallout nobody owns is left out.
+    /// Everyone across the borders the player may attack. Fallout nobody owns is left out.
     fronts: BTreeMap<u32, Front>,
     /// The nations and humans among all neighbors, allies included.
     near: BTreeSet<u32>,
@@ -162,7 +162,7 @@ impl World {
             fronts.keys().copied().filter(|&p| p != tile::NOBODY && self.role(p) != Role::Tribe).collect();
         fronts.retain(|&who, front| {
             front.blood /= front.tiles;
-            !self.allied(player, who)
+            self.can_attack(player, who).is_ok()
         });
         let mut estates = vec![0.0; self.players.len()];
         for b in &self.buildings {
@@ -258,9 +258,6 @@ impl World {
         });
         let rate = |w: &War| w.gain / w.army.min(1.2 * w.need);
         let Some(war) = wars.max_by(|a, b| rate(a).total_cmp(&rate(b))) else { return home };
-        if self.spares(player, war.target) {
-            return home;
-        }
         let enough = 1.2 * war.need - war.sent;
         let least = 0.02 * max;
         if enough > least && war.army - war.sent > least {
@@ -328,16 +325,12 @@ impl World {
         }
         let mut near: Vec<u32> = scene.near.iter().copied().collect();
         near.sort_by_key(|&p| Reverse(self.players[p as usize].troops));
-        // Friends over the sea only get an answer. Humans aren't asked all the time.
+        // Friends over the sea only get an answer.
         let far = self.allies(player).filter(|p| !scene.near.contains(p));
         near.extend(
             far.filter(|&p| self.alliance(player, p).is_some_and(|a| a.extend[(p > player) as usize])),
         );
         for p in near {
-            let bother = self.role(p) == Role::Human && !self.allied(player, p);
-            if bother && self.roll(player, 1000 + p, 30) != 0 {
-                continue;
-            }
             if useful(p, &prey) && self.can_ally(player, p).is_ok() {
                 prey.remove(&p);
                 orders.push(Order::Ally { player, with: p });
@@ -356,7 +349,7 @@ impl World {
         let safe = |victim: u32| scene.near.iter().all(|&p| p == victim || strength(p) < 1.2 * mine);
         let victims = scene.near.iter().copied().filter(|&p| self.allied(player, p));
         // An army that's full anyway needs less of a lead.
-        let lead = if scene.fronts.is_empty() && mine > 0.8 * max { 1.7 } else { 3.0 };
+        let lead = if scene.fronts.is_empty() && mine > 0.8 * max { 1.7 } else { 5.0 };
         let victims = victims.filter(|&p| spare > lead * strength(p) && safe(p));
         let gain = |p: u32| scene.estates[p as usize] + room(self.players[p as usize].tiles as f64);
         if let Some(ally) = victims.max_by(|&a, &b| gain(a).total_cmp(&gain(b))) {
@@ -380,6 +373,7 @@ impl World {
         let near = |a: u32, b: u32, reach: u32| self.distance(a, b) <= reach * reach;
         let sams: Vec<_> = self.buildings.iter().filter(mine).filter(|b| b.kind == Kind::SAM).collect();
         let covered = |t: u32| sams.iter().any(|s| near(s.at, t, self.rules[s.kind].range(s.level)));
+        let smart = self.players[player as usize].skill == Difficulty::Impossible;
         let rate = |t: u32| {
             let others = self.buildings.iter().filter(mine);
             match kind {
@@ -398,6 +392,8 @@ impl World {
                     let stops = stops.filter(|b| near(b.at, t, rails)).count();
                     stops.min(6) as f64 / 3.0 + safety(t)
                 }
+                // What stands on a beach falls to any landing.
+                _ if smart && kind != Kind::PORT && self.on_coast(t) => 0.0,
                 _ => safety(t) + if covered(t) { 0.5 } else { 0.0 },
             }
         };
@@ -423,15 +419,24 @@ impl World {
             .filter(|&t| self.tiles[t as usize] & tile::GUARDED == 0)
             .filter(|&t| self.neighbors(t).any(|n| self.owner(n) == foe))
             .collect();
-        let at = *front.get(self.roll(player, 14, 1 << 30) as usize % front.len().max(1))?;
         // Some steps back, so that it stands for a while.
         let (cx, cy) = self.players[player as usize].center()?;
-        let (x, y) = (at % self.width, at / self.width);
-        let (dx, dy) = (cx as f64 - x as f64, cy as f64 - y as f64);
-        let far = (dx * dx + dy * dy).sqrt().max(1.0);
-        let step = |v: u32, d: f64| (v as f64 + d / far * 12.0f64.min(far)) as u32;
-        let back = step(y, dy) * self.width + step(x, dx);
-        Some(if self.owner(back) == player { back } else { at })
+        let back = |at: u32| {
+            let (x, y) = (at % self.width, at / self.width);
+            let (dx, dy) = (cx as f64 - x as f64, cy as f64 - y as f64);
+            let far = (dx * dx + dy * dy).sqrt().max(1.0);
+            let step = |v: u32, d: f64| (v as f64 + d / far * 12.0f64.min(far)) as u32;
+            let back = step(y, dy) * self.width + step(x, dx);
+            if self.owner(back) == player { back } else { at }
+        };
+        let salt = self.roll(player, 14, 1 << 30);
+        // The best ones look for the spot that guards most of the border.
+        let looks = if self.players[player as usize].skill == Difficulty::Impossible { 8 } else { 1 };
+        let reach = self.rules[Kind::POST].guards.map_or(0, |g| g.radius).pow(2);
+        let guards = |t: u32| front.iter().filter(|&&f| self.distance(f, t) <= reach).count();
+        let spots =
+            (0..looks).filter_map(|i| front.get(map::hash(salt, i, 35) as usize % front.len().max(1)));
+        spots.map(|&at| back(at)).max_by_key(|&t| (guards(t), t))
     }
 
     /// What to spend gold on.
@@ -443,7 +448,12 @@ impl World {
         let foes = scene.fronts.keys().copied().filter(|f| scene.near.contains(f));
         let danger = |f: u32| self.marching(f, player) * 3.0 + self.players[f as usize].troops as f64;
         let worst = foes.max_by(|&a, &b| danger(a).total_cmp(&danger(b)));
-        if let Some(foe) = worst.filter(|&f| danger(f) > me.troops as f64) {
+        // The best ones don't pay for posts until a real army comes.
+        let alarmed = |f: u32| match me.skill {
+            Difficulty::Impossible => self.marching(f, player) > 0.3 * me.troops as f64,
+            _ => danger(f) > me.troops as f64,
+        };
+        if let Some(foe) = worst.filter(|&f| alarmed(f)) {
             let marched = self.marching(foe, player) > 0.0;
             if affords(Kind::POST)
                 && (marched || levels(Kind::POST) < 0.5 * levels(Kind::CITY))
@@ -468,8 +478,7 @@ impl World {
             let port = self.buildings.iter().filter(|b| b.kind == Kind::PORT && self.owner(b.at) == player);
             let ports: Vec<u32> = port.map(|b| b.at).collect();
             let port = *ports.get(self.roll(player, 9, ports.len() as u32) as usize)?;
-            let sea = self.neighbors(port).find(|&n| self.tiles[n as usize] & tile::OCEAN != 0);
-            return sea.map(|at| Order::Warship { player, kind: Ship::WARSHIP, at });
+            return self.dock(port).map(|at| Order::Warship { player, kind: Ship::WARSHIP, at });
         }
         let kind = if scene.coastal && levels(Kind::PORT) < 1.0 {
             Kind::PORT
@@ -656,7 +665,7 @@ impl World {
     /// starve strong neighbors: their ships find other ports, and trade pays both sides.
     pub(crate) fn blockade(&self, player: u32, scene: &Scene) -> Option<Order> {
         let me = &self.players[player as usize];
-        let has_port = |p: &u32| *p != player && self.count(*p, Kind::PORT) > 0;
+        let has_port = |p: &u32| *p != player && self.players[*p as usize].levels[Kind::PORT.index()] > 0;
         let ports: Vec<u32> = (1..self.players.len() as u32).filter(has_port).collect();
         let open = ports.iter().filter(|&&p| self.trades(player, p)).count();
         let strong = 1.2 * self.max_troops(player) as f64;
@@ -672,6 +681,28 @@ impl World {
             let stop = bad && (stopped || open > 4);
             (stop != stopped).then_some(Order::Embargo { player, on, stop })
         })
+    }
+
+    /// Small landings on beaches with buildings: a landing takes its beach whatever it brings, and
+    /// what stands there with it.
+    pub(crate) fn seize(&self, player: u32) -> Option<Order> {
+        if self.immune() {
+            return None;
+        }
+        let (x, y) = self.players[player as usize].center()?;
+        let middle = y * self.width + x;
+        let foe = |p: u32| p != tile::NOBODY && self.can_attack(player, p).is_ok();
+        let bound: Vec<u32> = self.boats.iter().filter(|b| b.player == player).map(|b| b.path[0]).collect();
+        let near = |a: u32, b: u32, reach: u32| self.distance(a, b) < reach * reach;
+        let prizes = self.buildings.iter().filter(|b| foe(self.owner(b.at)) && near(b.at, middle, 600));
+        let prizes = prizes.filter(|b| self.on_coast(b.at) && !bound.contains(&b.at)).map(|b| {
+            let far = (self.distance(b.at, middle) as f64).sqrt();
+            let watched = self.warships.iter().filter(|s| foe(s.player) && near(s.at, b.at, 130)).count();
+            (value(b.kind) * b.level as f64 / (far + 100.0) / (1.0 + 2.0 * watched as f64), b.at)
+        });
+        let (_, to) = prizes.max_by(|a, b| a.0.total_cmp(&b.0))?;
+        self.can_sail(player, to).ok()?;
+        Some(Order::Boat { player, to, troops: self.max_troops(player) / 100 })
     }
 
     /// Ships troops behind someone too weak or too busy to stop them.
@@ -698,9 +729,8 @@ impl World {
         let rated = spots.filter_map(|to| {
             let (t, who) = (self.tiles[to as usize], self.owner(to));
             if !tile::is_land(t)
-                || who == player
                 || who == tile::NOBODY
-                || self.allied(player, who)
+                || self.can_attack(player, who).is_err()
                 || bound.iter().any(|&b| self.manhattan(b, to) < 80)
             {
                 return None;
@@ -740,6 +770,9 @@ impl World {
         }
         // As often for those who think fast as for those who think slowly.
         let every = if scene.fronts.is_empty() { 125 } else { wits.raids };
+        if skill == Difficulty::Impossible && self.roll(player, 71, 5) == 0 {
+            orders.extend(self.seize(player));
+        }
         if self.roll(player, 5, every / wits.pace) == 0 {
             orders.extend(self.raid(player, home as u64));
         } else if hard && self.roll(player, 6, 3) == 0 {

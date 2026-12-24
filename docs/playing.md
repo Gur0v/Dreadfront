@@ -20,7 +20,8 @@ player wins.
 4. When you have 125K gold, press `1` and click your land to build a city. It makes room for more troops.
 5. Right-click a nation next to you and ask for an alliance, so you have one neighbor less to worry about.
 
-In the first five seconds you can attack free land and tribes, but not nations, and you can't launch nukes.
+In the first five seconds, you and the nations can attack free land and tribes, but not each other, and nobody can
+launch nukes.
 
 ## Controls
 
@@ -43,6 +44,7 @@ menu with what you can do at that spot.
 
 | Key | What it does |
 |---|---|
+| `Enter` | Place what you picked |
 | `G` | Attack |
 | `B` | Send a boat |
 | `K` | Ask for an alliance or extend it |
@@ -142,15 +144,16 @@ all of it:
 | Easy | Follow simple habits |
 | Medium | Weigh which war is worth it, and plan their buildings |
 | Hard | Choose allies that help them, land from the sea, raid trade routes, stop trade with those they hate, and fire barrages to break SAMs |
-| Impossible | Decide twice a second, call off lost wars, strike whoever is busy fighting, starve strong neighbors of trade, and betray weak allies |
+| Impossible | Decide twice a second, call off lost wars, strike whoever is busy fighting, starve strong neighbors of trade, betray weak allies, and take ports and other buildings on beaches with small landings |
 
 They also get stronger:
 
 | Difficulty | Biggest army compared to yours | Other help for you |
 |---|---|---|
-| Easy | 50% | They start smaller, grow a little slower and sometimes spare you |
-| Medium | 75% | They start smaller, grow a little slower and sometimes spare you |
+| Easy | 50% | They start smaller and grow a little slower |
+| Medium | 75% | They start smaller and grow a little slower |
 | Hard | 85% | They start smaller and grow a little slower |
 | Impossible | 100% | None. They get the same numbers as you, and no more |
 
-On every difficulty, they pick a war with you the way they would with any nation.
+On every difficulty, they pick a war with you the way they would with any nation. On Impossible, keep warships near
+your ports and build everything else away from the beach.

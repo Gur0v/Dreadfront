@@ -39,7 +39,7 @@ pub enum Do {
     Ignore,
 }
 
-pub struct Entry {
+struct Entry {
     icon: Icon,
     color: Color,
     name: String,

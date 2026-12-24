@@ -30,7 +30,7 @@ fn badge(at: Point, radius: f64, sides: u32) -> BezPath {
 }
 
 /// The outlines of trains.
-const TRACK: Color = rgb(0x1c1917);
+const OUTLINE: Color = rgb(0x1c1917);
 
 struct Map<'a> {
     p: &'a mut Painter,
@@ -61,6 +61,15 @@ pub fn draw(p: &mut Painter, game: &Game) {
 impl Map<'_> {
     fn at(&self, tile: u32) -> Point {
         self.game.pixel_of(self.game.middle_of(tile))
+    }
+
+    /// The color of what's mine, an ally's or a stranger's.
+    fn side(&self, player: u32) -> Color {
+        match player {
+            ME => OURS,
+            _ if self.world.allied(player, ME) => ALLIED,
+            _ => HOSTILE,
+        }
     }
 
     fn visible(&self, at: Point, margin: f64) -> bool {
@@ -168,15 +177,15 @@ impl Map<'_> {
         let engine = car(0.0, 1.8);
         let wagons: Vec<_> = (0..WAGONS).map_while(|i| car(BEHIND + APART * i as f64, 1.1)).collect();
         for wagon in wagons.into_iter().rev() {
-            self.p.fill(TRACK, &part(wagon, -1.6..1.6, 1.05, 0.0));
+            self.p.fill(OUTLINE, &part(wagon, -1.6..1.6, 1.05, 0.0));
             self.p.fill(body, &part(wagon, RIM - 1.6..1.6 - RIM, 1.05 - RIM, 0.0));
         }
         if let Some(engine) = engine {
-            self.p.fill(TRACK, &part(engine, -1.2..3.0, 1.0, 0.9));
+            self.p.fill(OUTLINE, &part(engine, -1.2..3.0, 1.0, 0.9));
             self.p.fill(body, &part(engine, RIM - 1.2..3.0 - RIM, 1.0 - RIM, 0.75));
-            self.p.fill(TRACK, &part(engine, -2.95..-0.95, 1.3, 0.0));
+            self.p.fill(OUTLINE, &part(engine, -2.95..-0.95, 1.3, 0.0));
             self.p.fill(roof, &part(engine, RIM - 2.95..-0.95 - RIM, 1.3 - RIM, 0.0));
-            self.p.disc(TRACK, engine * Point::new(1.55, 0.0), 0.36 * size);
+            self.p.disc(OUTLINE, engine * Point::new(1.55, 0.0), 0.36 * size);
         }
     }
 
@@ -309,8 +318,9 @@ impl Map<'_> {
         self.p.fill(color, &Rect { x1: inner.x0 + inner.width() * full.clamp(0.0, 1.0), ..inner });
     }
 
-    /// The size of a badge's box: it grows with the map, except in the middle.
-    fn box_(&self) -> f64 {
+    /// The size of a badge's box: it grows with the map, except in the middle. 0 from afar, where
+    /// buildings are only dots.
+    fn badge_size(&self) -> f64 {
         match self.zoom {
             z if z < 1.2 => 0.0,
             z if z < 3.0 => 20.0 * z,
@@ -321,9 +331,9 @@ impl Map<'_> {
 
     /// Draws a building's badge in the colors of its middle, rim and icon. Returns its radius
     /// and outline.
-    fn emblem(&mut self, kind: Kind, at: Point, box_: f64, colors: [Color; 3]) -> (f64, BezPath) {
+    fn emblem(&mut self, kind: Kind, at: Point, box_size: f64, colors: [Color; 3]) -> (f64, BezPath) {
         let sim::Badge { corners: sides, size: scale } = self.world.rules[kind].badge;
-        let r = box_ * 0.3 * self.s * scale;
+        let r = box_size * 0.3 * self.s * scale;
         let badge = badge(at, r, sides);
         self.p.fill(colors[0], &badge);
         self.p.stroke(r * 0.12, colors[1], &badge);
@@ -338,7 +348,7 @@ impl Map<'_> {
     }
 
     fn buildings(&mut self) {
-        let box_ = self.box_();
+        let box_size = self.badge_size();
         let pointed = match self.game.under_mouse() {
             Some(crate::game::Action::Pick(Tool::Build(kind))) => Some(kind),
             _ => None,
@@ -357,20 +367,20 @@ impl Map<'_> {
                         0.3
                     }
                 }
-                None if box_ == 0.0 && owner != ME => 0.6,
-                None if box_ > 0.0 && self.under_name(owner, at) => 0.35,
+                None if box_size == 0.0 && owner != ME => 0.6,
+                None if box_size > 0.0 && self.under_name(owner, at) => 0.35,
                 None => 1.0,
             };
             let ready = b.done <= self.world.tick;
             let color = if ready {
                 self.game.looks.dark(self.world, owner)
-            } else if box_ == 0.0 {
+            } else if box_size == 0.0 {
                 MUTED
             } else {
                 rgb(0xc6c6c6)
             }
             .with_alpha(fade);
-            if box_ == 0.0 {
+            if box_size == 0.0 {
                 let r = 2.0 + 1.5 * self.zoom;
                 self.p.disc(rgb(0x111111).with_alpha(fade), at, r * self.s);
                 self.p.disc(color, at, (r - 1.0) * self.s);
@@ -378,7 +388,7 @@ impl Map<'_> {
             }
             let rim = if pointed == Some(b.kind) { WHITE } else { rgb(0x111111).with_alpha(fade) };
             let ink = if ready { WHITE } else { PANEL }.with_alpha(fade);
-            let (r, badge) = self.emblem(b.kind, at, box_, [color, rim, ink]);
+            let (r, badge) = self.emblem(b.kind, at, box_size, [color, rim, ink]);
             if b.level > 1 {
                 let level = b.level.to_string();
                 let above = (at.x, at.y - r - 6.0 * self.s);
@@ -422,11 +432,7 @@ impl Map<'_> {
         }
         for b in self.world.buildings.iter().filter(|b| rules[b.kind].intercepts.is_some()) {
             let owner = self.world.owner(b.at);
-            let color = match owner {
-                ME => OURS,
-                _ if self.world.allied(owner, ME) => ALLIED,
-                _ => HOSTILE,
-            };
+            let color = self.side(owner);
             let ring = Circle::new(self.at(b.at), rules[b.kind].range(b.level) as f64 * self.zoom);
             self.p.dashes(2.0 * self.s, 10.0 * self.s, self.game.now * 12.0, color, &ring);
         }
@@ -474,11 +480,7 @@ impl Map<'_> {
             if part || rules.split.is_some() {
                 continue;
             }
-            let danger = match nuke.player {
-                ME => OURS,
-                p if self.world.allied(p, ME) => ALLIED,
-                _ => HOSTILE,
-            };
+            let danger = self.side(nuke.player);
             let pulse = 0.6 + 0.4 * (self.game.now * 6.0).sin() as f32;
             let ring = Circle::new(self.at(nuke.to), rules.blast.half as f64 * self.zoom);
             self.p.fill(danger.with_alpha(0.1), &ring);
@@ -537,8 +539,9 @@ impl Map<'_> {
 
     fn names(&mut self) {
         let hovered = self.game.hover().map(|t| self.world.owner(t));
-        let leader =
-            (1..self.world.players.len() as u32).max_by_key(|&p| self.world.players[p as usize].tiles);
+        // A tie goes to the lower number, as on the leaderboard.
+        let leader = (1..self.world.players.len() as u32)
+            .max_by_key(|&p| (self.world.players[p as usize].tiles, std::cmp::Reverse(p)));
         // Yours and the one under the mouse are always there, on top of the others.
         let mut ids: Vec<u32> = (1..self.game.labels.len() as u32).collect();
         ids.sort_by_key(|&id| (id == ME, hovered == Some(id)));
@@ -709,7 +712,7 @@ impl Map<'_> {
             let fill = if ok && !upgrade { self.game.looks.dark(self.world, ME) } else { color };
             let colors = [fill.with_alpha(0.7), BLACK.with_alpha(0.6), WHITE];
             // As large as it will be, though never just a dot.
-            let (r, _) = self.emblem(kind, at, self.box_().max(24.0), colors);
+            let (r, _) = self.emblem(kind, at, self.badge_size().max(24.0), colors);
             low = low.max(r);
         } else {
             let icon = tool.words(&self.world.rules).2;

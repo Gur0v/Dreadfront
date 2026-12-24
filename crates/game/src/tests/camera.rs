@@ -61,6 +61,8 @@ fn the_wheel_zooms_at_the_mouse_and_shift_changes_the_share() {
     assert_eq!(game.zoom, 0.2);
 
     game.key(KeyCode::ShiftLeft, true);
+    game.wheel(0.0);
+    assert_eq!(game.share, 20);
     game.wheel(1.0);
     assert_eq!((game.share, game.zoom), (30, 0.2));
     game.key(KeyCode::ShiftLeft, false);
