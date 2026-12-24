@@ -33,7 +33,7 @@ impl Attack {
             .width
             .iter()
             .fold((0u64, 0u64), |sum, t| (sum.0 + (t % map_width) as u64, sum.1 + (t / map_width) as u64));
-        (count > 0.0).then(|| (sum.0 as f32 / count + 0.5, sum.1 as f32 / count + 0.5))
+        (count > 0.0).then_some((sum.0 as f32 / count + 0.5, sum.1 as f32 / count + 0.5))
     }
 }
 
