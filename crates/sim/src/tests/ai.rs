@@ -19,7 +19,7 @@ fn bots_use_everything() {
         }
     }
     seen.sort();
-    assert_eq!(seen, Kind::ALL);
+    assert_eq!(seen, [0, 1, 2, 3, 4, 5].map(Kind));
     assert!(boats > 0 && warships > 0);
     let has = |f: fn(&Event) -> bool| w.events.iter().any(f);
     assert!(has(|e| matches!(e, Event::Launched { .. })), "no nukes");
@@ -33,7 +33,7 @@ fn nations_that_plan_beat_simple_ones() {
     let mut land = [0, 0];
     for seed in 0..4 {
         let roles = [vec![Role::Nation; 6], vec![Role::Tribe; 12]].concat();
-        let mut w = World::new(512, 256, seed, Difficulty::Hard, &roles);
+        let mut w = World::new(Rules::base(), 512, 256, seed, Difficulty::Hard, &roles);
         let plans = |id: u32| (id + seed).is_multiple_of(2);
         for id in 1..=6 {
             w.players[id as usize].skill = if plans(id) { Difficulty::Impossible } else { Difficulty::Easy };
@@ -66,8 +66,8 @@ fn only_impossible_nations_betray_weak_friends() {
 fn planners_fire_enough_nukes_to_get_past_sams() {
     let mut w = cold_war();
     w.players[1].skill = Difficulty::Hard;
-    w.build(2, Kind::City, at(200, 60));
-    w.build(2, Kind::Sam, at(200, 80));
+    w.build(2, Kind::CITY, at(200, 60));
+    w.build(2, Kind::SAM, at(200, 80));
     for _ in 0..3 {
         w.upgrade(2, at(200, 60));
         run(&mut w, 25);
@@ -84,10 +84,10 @@ fn planners_fire_enough_nukes_to_get_past_sams() {
 
     // A hydrogen bomb would be shot down first. Atom bombs draw the fire, then it flies.
     w.players[1].gold = 50_000_000;
-    let guarded = |w: &World| w.buildings.iter().any(|b| b.kind == Kind::Sam && b.tubes[0] <= w.tick);
+    let guarded = |w: &World| w.buildings.iter().any(|b| b.kind == Kind::SAM && b.tubes[0] <= w.tick);
     assert!(guarded(&w));
     let (nukes, _) = bombard(&w);
-    assert!(!nukes.iter().any(|o| matches!(o, Order::Nuke { weapon: Weapon::Hydrogen, .. })), "{nukes:?}");
+    assert!(!nukes.iter().any(|o| matches!(o, Order::Nuke { weapon: Weapon::HYDROGEN, .. })), "{nukes:?}");
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn planners_post_warships_where_others_trade() {
     let order = hunt(&mut w);
     assert!(matches!(order, Some(Order::Warship { at: to, .. }) if to % W == 125), "{order:?}");
     // One far from any trade moves there.
-    w.buy_warship(1, at(125, 125));
+    w.buy_warship(1, Ship::WARSHIP, at(125, 125));
     w.warships[0].post = at(5, 5);
     w.players[1].gold = 0;
     let order = hunt(&mut w);
@@ -123,8 +123,8 @@ fn planners_post_warships_where_others_trade() {
 #[test]
 fn planners_block_trade_with_those_they_hate() {
     let roles = [vec![Role::Nation; 8], vec![Role::Tribe; 2]].concat();
-    let mut w = World::new(512, 256, 3, Difficulty::Hard, &roles);
-    w.players.iter_mut().for_each(|p| p.levels[Kind::Port as usize] = 1);
+    let mut w = World::new(Rules::base(), 512, 256, 3, Difficulty::Hard, &roles);
+    w.players.iter_mut().for_each(|p| p.levels[Kind::PORT.index()] = 1);
     let blockade = |w: &World| w.blockade(1, &w.scene(1));
     assert_eq!(blockade(&w), None);
     w.players[1].opinions.insert(4, (-90.0, w.tick));

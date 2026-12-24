@@ -71,8 +71,12 @@ impl Game {
 
     /// A match just after the player clicked where to start.
     fn playing() -> Self {
+        Self::playing_with(sim::Rules::base())
+    }
+
+    fn playing_with(rules: std::rc::Rc<sim::Rules>) -> Self {
         let roles = [vec![Role::Human], vec![Role::Nation; 12], vec![Role::Tribe; 40]].concat();
-        let world = World::new(768, 384, 9, Difficulty::Easy, &roles);
+        let world = World::new(rules, 768, 384, 9, Difficulty::Easy, &roles);
         let mut game = Self::with(world);
         game.paint();
         let open = |t: &u32| {

@@ -177,7 +177,8 @@ impl World {
         }
         if let Some(home) = a.home {
             if self.tick >= home {
-                let kept = if a.target == tile::NOBODY { 1.0 } else { 0.75 };
+                let kept =
+                    if a.target == tile::NOBODY { 1.0 } else { 1.0 - self.rules.troops.lost_in_retreat };
                 self.players[a.player as usize].troops += (a.troops * kept) as u64;
             }
             return self.tick < home;
@@ -239,11 +240,12 @@ impl World {
     /// The troops a tile costs both sides, and its share of a tick on a front one tile wide.
     fn cost(&self, at: u32, a: &Attack, fight: &(f64, f64, f64)) -> (f64, f64, f64) {
         let t = self.tiles[at as usize];
-        let (mut blood, mut time) = match tile::terrain(t) {
-            Terrain::Highland => (100.0, 20.0),
-            Terrain::Mountain => (120.0, 25.0),
-            _ => (80.0, 16.5),
+        let ground = match tile::terrain(t) {
+            Terrain::Highland => self.rules.terrain.highland,
+            Terrain::Mountain => self.rules.terrain.mountain,
+            _ => self.rules.terrain.plains,
         };
+        let (mut blood, mut time) = (ground.losses, ground.time);
         if t & tile::FALLOUT != 0 {
             let thick = 5.0 - 2.0 * self.fallout as f64 / self.land as f64;
             (blood, time) = (blood * thick, time * thick);
@@ -253,8 +255,8 @@ impl World {
             let lost = blood / if tribe { 10.0 } else { 5.0 };
             return (lost, 0.0, (2000.0 * time / a.troops).clamp(5.0, 100.0) / 2.0);
         }
-        if self.guarded(at, a.target) {
-            (blood, time) = (blood * 5.0, time * 3.0);
+        if let Some((losses, slower)) = self.guard(at, a.target) {
+            (blood, time) = (blood * losses, time * slower);
         }
         let d = &self.players[a.target as usize];
         let density = d.troops as f64 / d.tiles as f64;

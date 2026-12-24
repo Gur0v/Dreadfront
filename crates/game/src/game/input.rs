@@ -1,6 +1,6 @@
 //! What the mouse and the keys do.
 
-use sim::{Difficulty, Order, Role, Weapon};
+use sim::{Difficulty, Order, Role};
 use spirv_std::glam::Vec2;
 use vello::kurbo::Rect;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -33,6 +33,15 @@ pub enum Action {
     Pause,
     Speed,
     Difficulty(Difficulty),
+    /// Shows the next of the buttons that mods add.
+    MoreTools,
+    /// Opens the list of mods, or closes it.
+    Mods,
+    ModPage(usize),
+    /// Turns a mod on or off, by its place in the list.
+    SwitchMod(usize),
+    /// Moves it above the one before.
+    RaiseMod(usize),
     NewGame,
     Watch,
 }
@@ -223,7 +232,7 @@ impl Game {
         match tool.place(self, at, self.held.contains(&KeyCode::KeyH)) {
             Ok((order, _)) => {
                 // Bombs stay picked for the next one.
-                if !matches!(tool, Tool::Nuke(Weapon::Atom | Weapon::Hydrogen)) {
+                if !matches!(tool, Tool::Nuke(w) if self.world.rules[w].split.is_none()) {
                     self.tool = None;
                 }
                 self.orders.push(order);
@@ -237,7 +246,8 @@ impl Game {
         let mine = self.world.buildings.iter().filter(|b| self.world.owner(b.at) == ME);
         let able = mine.filter(|b| self.world.can_upgrade(ME, b.at).is_ok());
         let near = able.min_by_key(|b| self.world.distance(b.at, at));
-        if let Some(b) = near.filter(|b| self.world.distance(b.at, at) <= 15 * 15) {
+        let reach = self.world.rules.game.building_gap.pow(2);
+        if let Some(b) = near.filter(|b| self.world.distance(b.at, at) <= reach) {
             self.orders.push(Order::Upgrade { player: ME, at: b.at });
         }
     }
@@ -265,13 +275,33 @@ impl Game {
             Action::Pause => self.paused ^= true,
             Action::Speed => self.speed = (self.speed + 1) % SPEEDS.len(),
             Action::Watch => (self.watching, self.ended) = (true, None),
+            Action::MoreTools => self.shelf += 1,
+            Action::Mods => self.mod_page = if self.mod_page.is_some() { None } else { Some(0) },
+            Action::ModPage(page) => self.mod_page = Some(page),
+            Action::SwitchMod(i) => {
+                let Some((id, on)) = self.mods.list.get(i).map(|m| (m.id.clone(), m.on)) else { return };
+                self.mods.switch(&id, !on);
+                self.set_up(self.seed, self.world.difficulty);
+            }
+            Action::RaiseMod(i) => {
+                let Some(id) = self.mods.list.get(i).map(|m| m.id.clone()) else { return };
+                self.mods.raise(&id);
+                self.set_up(self.seed, self.world.difficulty);
+            }
             Action::NewGame => self.restart(self.world.difficulty),
             Action::Difficulty(difficulty) => self.restart(difficulty),
         }
     }
 
-    /// Picks what to place, or puts it back.
+    /// Picks what to place, or puts it back. Actions happen at once.
     pub(super) fn pick(&mut self, tool: Tool) {
+        if let Tool::Act(action) = tool {
+            match self.world.can_act(ME, action) {
+                Ok(()) => self.orders.push(Order::Act { player: ME, action }),
+                Err(why) => self.say(why),
+            }
+            return;
+        }
         let ready = self.me().alive() && self.tool != Some(tool);
         self.tool = ready.then_some(tool);
         self.menu = None;
@@ -332,6 +362,7 @@ impl Game {
                 }
                 return;
             }
+            KeyCode::Escape if self.mod_page.is_some() => return self.mod_page = None,
             KeyCode::Escape => {
                 // The topmost thing goes first.
                 if self.tool.take().is_none() && self.menu.take().is_none() {

@@ -1,6 +1,6 @@
 //! What players can do, and what they hear about.
 
-use crate::{Kind, Weapon};
+use crate::{Kind, Ship, Weapon};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Order {
@@ -53,6 +53,7 @@ pub enum Order {
     /// Buy a warship to patrol around `at`.
     Warship {
         player: u32,
+        kind: Ship,
         at: u32,
     },
     MoveWarship {
@@ -88,6 +89,11 @@ pub enum Order {
     Target {
         player: u32,
         who: u32,
+    },
+    /// Buy an action, by its place in [`Rules::actions`](crate::Rules::actions).
+    Act {
+        player: u32,
+        action: u8,
     },
 }
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::Kind;
+use crate::rules::MOST;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
@@ -48,12 +48,14 @@ pub struct Player {
     pub(crate) attacked: bool,
     /// Lost or gained land since the last check for enclosed land.
     pub(crate) moved: bool,
-    /// Levels the player has of each [`Kind`], building sites included.
-    pub levels: [u32; Kind::ALL.len()],
+    /// Levels the player has of each [`Kind`](crate::Kind), building sites included.
+    pub levels: Vec<u32>,
     /// The same without building sites.
-    pub finished: [u32; Kind::ALL.len()],
+    pub finished: Vec<u32>,
     /// Levels ever paid for. Captured buildings don't raise prices.
-    pub(crate) bought: [u32; Kind::ALL.len()],
+    pub(crate) bought: Vec<u32>,
+    /// How often they bought each action, and the tick it's next possible.
+    pub(crate) acted: Vec<(u32, u32)>,
     /// The tick being a traitor ends.
     pub traitor_until: u32,
     /// The tick a donation, target or demolition is next possible.
@@ -87,8 +89,7 @@ impl Player {
         tick >= self.next_demolition
     }
 
-    /// Gold per tick, before trade.
-    pub fn income(&self) -> u64 {
-        if self.role == Role::Tribe { 50 } else { 100 }
+    pub(crate) fn gain(&mut self, gold: u64) {
+        self.gold = (self.gold + gold).min(MOST);
     }
 }

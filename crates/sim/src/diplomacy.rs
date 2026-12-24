@@ -1,6 +1,6 @@
 //! Alliances, betrayal, gifts, embargoes, and what nations think of others.
 
-use crate::{Event, Kind, Role, TICKS_PER_SECOND, World};
+use crate::{Blast, Event, Kind, Role, TICKS_PER_SECOND, World};
 
 pub const ALLIANCE_TICKS: u32 = 300 * TICKS_PER_SECOND;
 /// How long before its end an alliance can be extended.
@@ -165,7 +165,8 @@ impl World {
         (p.troops, p.gold) = (p.troops - troops, p.gold - gold);
         p.next_gift = self.tick + 10 * TICKS_PER_SECOND;
         let other = &mut self.players[to as usize];
-        (other.troops, other.gold) = (other.troops + troops, other.gold + gold);
+        other.troops += troops;
+        other.gain(gold);
         let thanks = 500.0 * troops as f64 / max as f64 + gold as f64 / 1000.0;
         self.think_of(to, player, thanks.min(50.0));
         self.events.push(Event::Gift { from: player, to, troops, gold });
@@ -240,22 +241,22 @@ impl World {
     }
 
     /// Whether a blast around `at` hurts an ally enough to end the alliance.
-    pub fn blast_betrays(&self, player: u32, at: u32, radii: (u32, u32), limit: u32) -> Vec<u32> {
+    pub fn blast_betrays(&self, player: u32, at: u32, blast: Blast) -> Vec<u32> {
         let mut harm = std::collections::BTreeMap::<u32, u32>::new();
-        for t in self.around(at, radii.1) {
+        for t in self.around(at, blast.half) {
             let tile = self.tiles[t as usize];
             if self.allied(player, tile::owner(tile)) {
-                let inner = self.distance(t, at) <= radii.0 * radii.0;
+                let inner = self.distance(t, at) <= blast.all * blast.all;
                 *harm.entry(tile::owner(tile)).or_default() += if inner { 2 } else { 1 };
                 if tile::building(tile) != 0 {
                     harm.insert(tile::owner(tile), u32::MAX / 2);
                 }
             }
         }
-        harm.into_iter().filter(|h| h.1 > 2 * limit).map(|h| h.0).collect()
+        harm.into_iter().filter(|h| h.1 > 2 * blast.betrayal).map(|h| h.0).collect()
     }
 
     pub fn count(&self, player: u32, kind: Kind) -> u32 {
-        self.players[player as usize].levels[kind as usize]
+        self.players[player as usize].levels[kind.index()]
     }
 }

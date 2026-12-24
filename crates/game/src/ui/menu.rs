@@ -8,11 +8,14 @@ use vello::kurbo::{Circle, Point, Shape};
 use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
-use crate::ui::hud::tool_icon;
 use crate::ui::paint::{
     ALLIED, GOLD, HOSTILE, INK, Icon, LEFT, MUTED, PANEL, Painter, RAISED, RIGHT, WARNING, rgb, short,
 };
 
+/// What a ring has room for.
+// shortcut: mods can add more, and the rest are only on the buttons at the bottom. Add pages if
+// people miss them here.
+const MOST: usize = 14;
 const CORE: f64 = 30.0;
 const INNER: f64 = 40.0;
 const OUTER: f64 = 95.0;
@@ -94,19 +97,23 @@ impl Menu {
     /// The ring: from the top, clockwise.
     fn ring(&self, game: &Game) -> Vec<Entry> {
         let (world, at) = (&game.world, self.tile);
-        let tools = |tools: &[Tool]| {
-            let entry = |&tool: &Tool| Entry {
-                icon: tool_icon(tool),
-                color: INK,
-                name: tool.name().into(),
-                price: Some(tool.price(world)),
-                does: tool.place(game, at, false).ok().map(|(order, _)| Do::Order(order)),
+        let tools = |wanted: fn(&Tool) -> bool| {
+            let entry = |tool: Tool| {
+                let (name, _, icon) = tool.words(&world.rules);
+                Entry {
+                    icon,
+                    color: INK,
+                    name: name.into(),
+                    price: Some(tool.price(world)),
+                    does: tool.place(game, at, false).ok().map(|(order, _)| Do::Order(order)),
+                }
             };
-            tools.iter().map(entry).collect()
+            let all = Tool::ALL.into_iter().chain(Tool::added(&world.rules));
+            all.filter(wanted).take(MOST).map(entry).collect()
         };
         match self.page {
-            Page::Build => return tools(&Tool::ALL[..6]),
-            Page::Strike => return tools(&Tool::ALL[6..]),
+            Page::Build => return tools(|t| matches!(t, Tool::Build(_))),
+            Page::Strike => return tools(|t| matches!(t, Tool::Warship(_) | Tool::Nuke(_))),
             Page::Main => {}
         }
         let who = world.owner(at);

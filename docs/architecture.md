@@ -18,9 +18,17 @@ ones that break the rules.
 It reports back in two lists: `changed` has the tiles to upload again, and `events` has what the player should hear
 about.
 
+## The rules
+
+`mods/base/rules.toml` has the base game's numbers and abilities, in the same format as a [mod](modding.md). `sim` asks
+what a building can do (`harbor`, `launches`, `intercepts`) rather than which one it is, so those from mods work like
+any other. A match keeps the rules it started with.
+
+The AI is the exception: it only knows the base game's buildings, ships and nukes.
+
 ## The same match everywhere
 
-The same map, orders and settings must give the same match on every machine. Bugs can then be repeated, `bench` can show
+The same map, rules, orders and settings must give the same match on every machine. Bugs can then be repeated, `bench` can show
 that a cleanup changed nothing, and multiplayer could one day work by only sending orders.
 
 So `sim` has no clock and no outside randomness. Its dice are hashes of the player and the tick. It only uses float
@@ -34,6 +42,7 @@ In `crates/sim/src`, each file is one topic:
 | File | Topic |
 |---|---|
 | `world.rs` | The state of a match, and the order of a tick |
+| `rules.rs`, `formula.rs` | Prices, sizes and abilities, read from `mods/base/rules.toml` and what mods put on top |
 | `order.rs`, `player.rs` | What players can do, and who they are |
 | `land.rs`, `combat.rs` | Who holds which tile, and how land changes hands |
 | `units.rs`, `rail.rs`, `navy.rs`, `nukes.rs` | Buildings, trains, ships and bombs |
@@ -48,6 +57,7 @@ In `crates/game/src`:
 |---|---|
 | `app.rs` | The window and its events |
 | `canvas.rs`, `render.rs` | Drawing a frame: the map first, then everything over it |
+| `mods.rs` | The mods folder: what's in it, what's on and in which order |
 | `game/` | A match as one person plays it: camera, input, tools and event log |
 | `ui/overlay.rs` | What's on the map: buildings, ships, names and front lines |
 | `ui/hud/`, `ui/menu.rs` | The panels, and the round menu |

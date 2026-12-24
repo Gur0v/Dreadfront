@@ -4,34 +4,14 @@ mod control;
 mod info;
 mod leaderboard;
 mod messages;
+mod mods;
 mod screens;
-use sim::{Kind, TICKS_PER_SECOND, Weapon};
+use sim::TICKS_PER_SECOND;
 use vello::kurbo::{Point, Rect, RoundedRect};
 use vello::peniko::Color;
 
-use crate::game::{Action, Game, SPEEDS, Tool};
+use crate::game::{Action, Game, SPEEDS};
 use crate::ui::paint::{BLACK, CENTER, INK, Icon, LEFT, PANEL, Painter, RAISED, SOFT};
-
-pub fn kind_icon(kind: Kind) -> Icon {
-    match kind {
-        Kind::City => Icon::City,
-        Kind::Port => Icon::Port,
-        Kind::Factory => Icon::Factory,
-        Kind::Post => Icon::Post,
-        Kind::Silo => Icon::Silo,
-        Kind::Sam => Icon::Sam,
-    }
-}
-
-pub fn tool_icon(tool: Tool) -> Icon {
-    match tool {
-        Tool::Build(kind) => kind_icon(kind),
-        Tool::Warship => Icon::Warship,
-        Tool::Nuke(Weapon::Atom) => Icon::Atom,
-        Tool::Nuke(Weapon::Hydrogen) => Icon::Hydrogen,
-        Tool::Nuke(_) => Icon::Mirv,
-    }
-}
 
 /// Between panels and the edges of the window, and inside panels.
 const GAP: f64 = 8.0;
@@ -66,6 +46,9 @@ pub fn draw(p: &mut Painter, game: &Game) {
     let mut top = h;
     if spawning {
         top = hud.start();
+        if let Some(page) = game.mod_page {
+            return hud.mods(page, top);
+        }
     } else if game.me().alive() {
         let (control, hovered) = hud.control();
         top = hud.attacks(control);

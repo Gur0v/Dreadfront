@@ -2,13 +2,16 @@
 
 use sim::{Kind, Order, Role, TICKS_PER_SECOND};
 
-use crate::game::{Action, ME};
+use crate::game::{Action, ME, Tool};
 use crate::ui::look;
 use crate::ui::paint::{
     ALLIED, CENTER, GOLD, HOSTILE, INK, Icon, LEFT, MUTED, OURS, RAISED, RIGHT, SOFT, short, troops,
 };
 
-use super::{GAP, Hud, WIDTH, kind_icon};
+use super::{GAP, Hud, WIDTH};
+
+/// Kinds of buildings the panel always has room for.
+const KINDS: usize = 6;
 
 impl Hud<'_> {
     /// The left and top of a panel at the top in the middle, or as near as the others let it.
@@ -29,7 +32,13 @@ impl Hud<'_> {
     }
 
     pub(super) fn info_height(&self) -> f64 {
-        if self.pinned().is_some() { 112.0 } else { 72.0 }
+        let tall = 72.0 + self.annex();
+        if self.pinned().is_some() { tall + 40.0 } else { tall }
+    }
+
+    /// The height of the row for buildings from mods.
+    fn annex(&self) -> f64 {
+        if self.game.world.rules.buildings.len() > KINDS { 28.0 } else { 0.0 }
     }
 
     /// Buttons for what can be done with a player.
@@ -95,7 +104,7 @@ impl Hud<'_> {
         let (player, (x, top)) = (&world.players[id as usize], self.lane());
         self.panel(x, top, WIDTH, self.info_height());
         if self.pinned().is_some() {
-            self.deeds(id, x + GAP, top + 72.0);
+            self.deeds(id, x + GAP, top + 72.0 + self.annex());
         }
         let (row, right) = (top + 20.0, x + WIDTH - 16.0);
         self.block(x + 16.0, row - 6.0, 12.0, 12.0, look::color(world, id));
@@ -143,10 +152,16 @@ impl Hud<'_> {
         self.troop_bar(x + 16.0, row - 12.0, 184.0, player.troops as f64 / max as f64, 0.0, id == ME);
         let count = format!("{} / {}", troops(player.troops), troops(max));
         self.text(&count, 13.0, x + 108.0, row, CENTER, INK);
-        for (i, kind) in Kind::ALL.into_iter().enumerate() {
-            let (bx, n) = (x + 214.0 + 44.0 * i as f64, player.levels[kind as usize]);
+        // shortcut: the second row ends after ten kinds. Make it scroll if a mod needs more.
+        for (i, &n) in player.levels.iter().enumerate().take(KINDS + 10) {
+            let kind = Kind(i as u8);
+            let (bx, row) = if i < KINDS {
+                (x + 214.0 + 44.0 * i as f64, row)
+            } else {
+                (x + 16.0 + 46.0 * (i - KINDS) as f64, row + 28.0)
+            };
             let ink = INK.with_alpha(if n > 0 { 1.0 } else { 0.5 });
-            self.icon(kind_icon(kind), bx + 8.0, row, 8.0, ink);
+            self.icon(Tool::Build(kind).words(&world.rules).2, bx + 8.0, row, 8.0, ink);
             self.text(&n.to_string(), 13.0, bx + 20.0, row, LEFT, ink);
         }
     }

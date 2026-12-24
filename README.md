@@ -5,6 +5,7 @@
 <p align="center">
   <a href="#play">Play</a> ·
   <a href="docs/playing.md">How to play</a> ·
+  <a href="docs/modding.md">Modding</a> ·
   <a href="CONTRIBUTING.md">Contribute</a> ·
   <a href="https://github.com/Gur0v/Dreadfront/discussions">Discussions</a>
 </p>
@@ -52,6 +53,7 @@ the right-click menu. [How to play](docs/playing.md) has all the keys and rules.
 ## Docs
 
 - [How to play](docs/playing.md): controls, buildings, nukes, alliances and difficulties
+- [Modding](docs/modding.md): changing the rules and adding buildings, ships, nukes and more
 - [Development](docs/development.md): building, checks, tests and measuring the AI
 - [Architecture](docs/architecture.md): how the code is laid out and why
 

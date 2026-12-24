@@ -5,7 +5,7 @@ fn nukes_scorch_and_sams_stop_them() {
     let mut w = cold_war();
     w.players[2].troops = w.max_troops(2);
     let (tiles, troops) = (w.players[2].tiles, w.players[2].troops);
-    let atom = Order::Nuke { player: 1, weapon: Weapon::Atom, at: at(200, 60) };
+    let atom = Order::Nuke { player: 1, weapon: Weapon::ATOM, at: at(200, 60) };
     w.step(&[atom, atom]);
     assert_eq!(w.nukes.len(), 1, "one tube fires once until it reloads");
     run(&mut w, 60);
@@ -15,10 +15,10 @@ fn nukes_scorch_and_sams_stop_them() {
     assert_eq!(w.fallout, lost);
     assert!(w.players[2].troops < troops);
 
-    w.build(2, Kind::Sam, at(220, 60));
+    w.build(2, Kind::SAM, at(220, 60));
     run(&mut w, 310);
     let tiles = w.players[2].tiles;
-    w.step(&[Order::Nuke { player: 1, weapon: Weapon::Hydrogen, at: at(200, 60) }]);
+    w.step(&[Order::Nuke { player: 1, weapon: Weapon::HYDROGEN, at: at(200, 60) }]);
     run(&mut w, 60);
     assert!(w.nukes.is_empty() && w.players[2].tiles == tiles, "shot down");
     assert!(w.events.iter().any(|e| matches!(e, Event::Intercepted { .. })));
@@ -33,10 +33,10 @@ fn nukes_scorch_and_sams_stop_them() {
 #[test]
 fn mirvs_split() {
     let mut w = cold_war();
-    w.step(&[Order::Nuke { player: 1, weapon: Weapon::Mirv, at: at(200, 60) }]);
+    w.step(&[Order::Nuke { player: 1, weapon: Weapon::MIRV, at: at(200, 60) }]);
     run(&mut w, 100);
     assert!(w.players[2].tiles < 8_000, "{} tiles left", w.players[2].tiles);
-    assert_eq!(w.weapon_price(Weapon::Mirv), 40_000_000);
+    assert_eq!(w.weapon_price(Weapon::MIRV), 40_000_000);
 }
 
 #[test]

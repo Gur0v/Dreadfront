@@ -8,7 +8,7 @@ fn same_start_same_world() {
 
 #[test]
 fn time_waits_for_humans_to_spawn() {
-    let mut w = World::new(512, 256, 1, Difficulty::Easy, &[Role::Human, Role::Nation]);
+    let mut w = World::new(Rules::base(), 512, 256, 1, Difficulty::Easy, &[Role::Human, Role::Nation]);
     run(&mut w, 10);
     assert_eq!(w.tick, 0);
     let free = (0..w.tiles.len() as u32).find(|&t| w.free(t)).unwrap();
@@ -54,11 +54,11 @@ fn bad_orders_change_nothing() {
             Order::Retreat { player, target: other },
             Order::Boat { player, to: at, troops: 50 },
             Order::Recall { player, boat: other },
-            Order::Build { player, kind: Kind::Port, at },
+            Order::Build { player, kind: Kind::PORT, at },
             Order::Upgrade { player, at },
             Order::Demolish { player, at },
-            Order::Nuke { player, weapon: Weapon::Atom, at },
-            Order::Warship { player, at },
+            Order::Nuke { player, weapon: Weapon::ATOM, at },
+            Order::Warship { player, kind: Ship::WARSHIP, at },
             Order::MoveWarship { player, ship: other, at },
             Order::Ally { player, with: other },
             Order::Refuse { player, from: other },
@@ -66,9 +66,15 @@ fn bad_orders_change_nothing() {
             Order::Give { player, to: other, troops: 1, gold: 1 },
             Order::Embargo { player, on: other, stop: true },
             Order::Target { player, who: other },
+            Order::Act { player, action: 0 },
         ]);
     }
-    orders.push(Order::Nuke { player: 1, weapon: Weapon::Warhead, at: at(200, 60) });
+    orders.push(Order::Nuke { player: 1, weapon: Weapon::WARHEAD, at: at(200, 60) });
+    orders.extend([
+        Order::Build { player: 1, kind: Kind(6), at: at(50, 60) },
+        Order::Nuke { player: 1, weapon: Weapon(4), at: at(200, 60) },
+        Order::Warship { player: 1, kind: Ship(1), at: at(125, 60) },
+    ]);
     w.step(&orders);
     same.step(&[]);
     assert_eq!(w.checksum(), same.checksum());

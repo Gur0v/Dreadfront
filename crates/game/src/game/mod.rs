@@ -11,6 +11,7 @@ use spirv_std::glam::{UVec2, Vec2};
 use vello::peniko::Color;
 use winit::keyboard::KeyCode;
 
+use crate::mods::Mods;
 use crate::ui::look::{self, Label};
 use crate::ui::menu::Menu;
 use crate::ui::paint::Hits;
@@ -29,6 +30,13 @@ pub const SPEEDS: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
 pub struct Game {
     pub world: World,
+    /// What the map was made from.
+    seed: u32,
+    pub mods: Mods,
+    /// The page of the list of mods that's open.
+    pub mod_page: Option<usize>,
+    /// Which of the buttons that mods add show, in rows.
+    pub shelf: usize,
     pub orders: Vec<Order>,
     /// Seconds since the window opened.
     pub now: f64,
@@ -90,15 +98,20 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(seed: u32, difficulty: Difficulty) -> Self {
+    pub fn new(mods: Mods, seed: u32, difficulty: Difficulty) -> Self {
         let roles = [vec![Role::Human], vec![Role::Nation; NATIONS], vec![Role::Tribe; TRIBES]].concat();
-        Self::with(World::new(MAP.x, MAP.y, seed, difficulty, &roles))
+        let world = World::new(mods.rules(), MAP.x, MAP.y, seed, difficulty, &roles);
+        Self { seed, mods, ..Self::with(world) }
     }
 
     pub fn with(world: World) -> Self {
         let mut game = Self {
             center: Vec2::new(world.width as f32, world.height as f32) / 2.0,
             world,
+            seed: 0,
+            mods: Mods::open(None),
+            mod_page: None,
+            shelf: 0,
             orders: Vec::new(),
             now: 0.0,
             behind: 0.0,
@@ -238,6 +251,7 @@ impl Game {
             self.watching = false;
         }
         if spawning && !self.world.spawning() {
+            self.mod_page = None;
             self.leaderboard = true;
             self.zoom = 8.0;
             self.fly = Some(self.middle_of(self.me().home));
@@ -255,8 +269,24 @@ impl Game {
 
     fn restart(&mut self, difficulty: Difficulty) {
         let seed = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis() as u32);
+        self.mods.refresh();
+        self.set_up(seed, difficulty);
+    }
+
+    /// Makes the match anew with the mods as they are now.
+    fn set_up(&mut self, seed: u32, difficulty: Difficulty) {
+        let mods = std::mem::replace(&mut self.mods, Mods::open(None));
         let (now, screen, scale, mouse, share) = (self.now, self.screen, self.scale, self.mouse, self.share);
-        *self = Self { now, born: now, screen, scale, mouse, share, ..Self::new(seed, difficulty) };
+        let mod_page = self.mod_page;
+        let new = Self::new(mods, seed, difficulty);
+        *self = Self { now, born: now, screen, scale, mouse, share, mod_page, ..new };
         self.fit();
+    }
+
+    /// The window is back in front. Whoever writes a mod sees what they changed.
+    pub fn focus(&mut self) {
+        if self.world.spawning() && self.mods.refresh() {
+            self.set_up(self.seed, self.world.difficulty);
+        }
     }
 }

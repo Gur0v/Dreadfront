@@ -3,15 +3,11 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::math::{exp, sigmoid};
-use crate::{Event, Kind, Role, TICKS_PER_SECOND, World, map};
+use crate::formula::Var;
+use crate::math::sigmoid;
+use crate::{Event, Role, Ship, TICKS_PER_SECOND, World, map, ticks};
 
-pub const MAX_BOATS: usize = 3;
-pub const WARSHIP_HEALTH: f64 = 1000.0;
-const SIGHT: u32 = 130;
-const PATROL: u32 = 50;
 const SHELL_SPEED: u32 = 3;
-const SHOT_TICKS: u32 = 21;
 const CAPTURE_RANGE: u32 = 5;
 /// Kills for a warship's next stripe, in 50ths: a warship is worth 50, a boat 5, a trader 2.
 const STRIPE: u32 = 50;
@@ -55,6 +51,7 @@ impl TradeShip {
 
 pub struct Warship {
     pub id: u32,
+    pub kind: Ship,
     pub player: u32,
     pub at: u32,
     pub health: f64,
@@ -83,10 +80,6 @@ impl Warship {
     fn credit(&mut self, worth: u32) {
         self.kills += worth;
         self.stripes = (self.kills / STRIPE).min(3);
-    }
-
-    pub fn max_health(&self) -> f64 {
-        WARSHIP_HEALTH * (1.0 + 0.2 * self.stripes as f64)
     }
 }
 
@@ -130,7 +123,7 @@ impl World {
             return Err("Boats need land to attack");
         }
         self.can_attack(player, self.owner(to))?;
-        if self.boats.iter().filter(|b| b.player == player).count() >= MAX_BOATS {
+        if self.boats.iter().filter(|b| b.player == player).count() >= self.rules.game.boats {
             return Err("All your boats are at sea");
         }
         if !self.edge(player).any(|t| self.on_coast(t)) {
@@ -249,7 +242,7 @@ impl World {
         let mut charted = false;
         for i in 0..self.buildings.len() {
             let b = &self.buildings[i];
-            if b.kind != Kind::Port
+            if !self.rules[b.kind].harbor
                 || b.done > self.tick
                 || !(self.tick + b.at).is_multiple_of(TICKS_PER_SECOND)
             {
@@ -257,7 +250,7 @@ impl World {
             }
             let (at, level, failures) = (b.at, b.level, b.failures);
             let owner = self.owner(at);
-            let bonus = Self::start_up_bonus(self.count(owner, Kind::Port));
+            let bonus = Self::start_up_bonus(self.levels(owner, |b| b.harbor));
             let mut sent = false;
             for roll in 0..level {
                 let odds = (100.0 / (bonus * bonus * (failures + roll + 1) as f64 * calm)) as u32;
@@ -299,7 +292,7 @@ impl World {
         let mut ports: Vec<(u32, &crate::Building)> = self
             .buildings
             .iter()
-            .filter(|b| b.kind == Kind::Port && b.done <= self.tick)
+            .filter(|b| self.rules[b.kind].harbor && b.done <= self.tick)
             .filter(|b| self.owner(b.at) != owner && self.trades(owner, self.owner(b.at)))
             .map(|b| (self.manhattan(from, b.at), b))
             .collect();
@@ -327,7 +320,7 @@ impl World {
         let mut trade = std::mem::take(&mut self.trade);
         trade.retain_mut(|ship| {
             let to = self.owner(ship.to);
-            let port = Kind::of(self.tiles[ship.to as usize]) == Some(Kind::Port);
+            let port = self.kind_at(ship.to).is_some_and(|k| self.rules[k].harbor);
             let barred = if ship.captured {
                 to != ship.player
             } else {
@@ -341,8 +334,7 @@ impl World {
             if ship.step < ship.path.len() {
                 return true;
             }
-            let far = ship.sailed as f64;
-            let gold = (75_000.0 / (1.0 + exp(-0.03 * (far - 300.0))) + 50.0 * far) as u64;
+            let gold = self.rules.gold.trade_ship.whole(&[(Var::Distance, ship.sailed as f64)]);
             self.earn(ship.player, ship.to, gold);
             if !ship.captured {
                 self.earn(to, ship.to, gold);
@@ -354,41 +346,47 @@ impl World {
 
     // --- Warships ---
 
-    pub fn warship_price(&self, player: u32) -> u64 {
-        let owned = self.warships.iter().filter(|s| s.player == player).count() as u64;
-        (250_000 * (owned + 1)).min(1_000_000)
+    pub fn warship_price(&self, player: u32, kind: Ship) -> u64 {
+        let owned = self.warships.iter().filter(|s| s.player == player && s.kind == kind).count();
+        self.rules[kind].price.whole(&[(Var::Owned, owned as f64)])
+    }
+
+    pub fn max_health(&self, ship: &Warship) -> f64 {
+        self.rules[ship.kind].health * (1.0 + 0.2 * ship.stripes as f64)
     }
 
     /// The port a new warship would leave from, or why there can't be one.
-    pub fn can_buy_warship(&self, player: u32, at: u32) -> Result<u32, &'static str> {
-        if !self.is_player(player) || at as usize >= self.tiles.len() {
+    pub fn can_buy_warship(&self, player: u32, kind: Ship, at: u32) -> Result<u32, &'static str> {
+        let known = kind.index() < self.rules.ships.len();
+        if !known || !self.is_player(player) || at as usize >= self.tiles.len() {
             return Err("Not possible");
         }
         if !self.ocean(at) {
             return Err("Warships need open water");
         }
         let port = self.nearest_port(player, at).ok_or("Needs a port")?;
-        if self.players[player as usize].gold < self.warship_price(player) {
+        if self.players[player as usize].gold < self.warship_price(player, kind) {
             return Err("Not enough gold");
         }
         Ok(port)
     }
 
     fn nearest_port(&self, player: u32, at: u32) -> Option<u32> {
-        let ports = self.buildings.iter().filter(|b| b.kind == Kind::Port && b.done <= self.tick);
+        let ports = self.buildings.iter().filter(|b| self.rules[b.kind].harbor && b.done <= self.tick);
         ports.map(|b| b.at).filter(|&b| self.owner(b) == player).min_by_key(|&b| (self.distance(b, at), b))
     }
 
-    pub(crate) fn buy_warship(&mut self, player: u32, at: u32) {
-        let Ok(port) = self.can_buy_warship(player, at) else { return };
+    pub(crate) fn buy_warship(&mut self, player: u32, kind: Ship, at: u32) {
+        let Ok(port) = self.can_buy_warship(player, kind, at) else { return };
         let Some(dock) = self.neighbors(port).find(|&n| self.ocean(n)) else { return };
-        self.players[player as usize].gold -= self.warship_price(player);
+        self.players[player as usize].gold -= self.warship_price(player, kind);
         let id = self.id();
         self.warships.push(Warship {
             id,
+            kind,
             player,
             at: dock,
-            health: WARSHIP_HEALTH,
+            health: self.rules[kind].health,
             post: at,
             stripes: 0,
             docking: false,
@@ -430,9 +428,10 @@ impl World {
     /// Leaves trade ships to whichever ship of the fleet is nearest of those after them.
     fn prey(&self, ship: &Warship) -> Option<(u32, u32)> {
         let foe = |p: u32| p != ship.player && !self.allied(p, ship.player);
+        let rules = &self.rules[ship.kind];
         let sight = |at: u32, rank: u32, id: u32| {
             let far = self.distance(ship.at, at);
-            (far <= SIGHT * SIGHT).then_some((rank, far, id))
+            (far <= rules.sight * rules.sight).then_some((rank, far, id))
         };
         let boats = self.boats.iter().filter(|b| foe(b.player)).filter_map(|b| {
             let doomed = self.shells.iter().any(|s| s.ship == b.id);
@@ -444,11 +443,11 @@ impl World {
             let fleet = self.warships.iter().filter(|s| s.player == ship.player && !s.docking);
             fleet.filter(|s| s.prey == Some(id)).any(|s| (self.distance(s.at, at), s.id) < far)
         };
-        let has_port = self.players[ship.player as usize].finished[Kind::Port as usize] > 0;
+        let captures = rules.captures && self.has(ship.player, |b| b.harbor);
         let trade = self
             .trade
             .iter()
-            .filter(|t| has_port && foe(t.player) && foe(self.owner(t.to)))
+            .filter(|t| captures && foe(t.player) && foe(self.owner(t.to)))
             .filter(|t| self.distance(ship.post, t.at()) <= 100 * 100 && t.sailed > 20)
             .filter_map(|t| sight(t.at(), 3, t.id).filter(|_| !taken(t.id, t.at())));
         boats.chain(warships).chain(trade).min().map(|(rank, _, id)| (rank, id))
@@ -469,17 +468,20 @@ impl World {
     }
 
     fn command(&mut self, ship: &mut Warship) {
+        let rules = &self.rules[ship.kind];
+        let (speed, reload, damage) = (rules.speed, ticks(rules.reload_seconds), rules.damage);
+        let max_health = self.max_health(ship);
         let port = self.nearest_port(ship.player, ship.at);
         if let Some(port) = port.filter(|&p| self.distance(p, ship.at) <= 150 * 150) {
             ship.health += 1.0;
             if self.distance(port, ship.at) <= 5 * 5 && ship.docking {
                 ship.health += 5.0 * self.building(port).map_or(0, |b| b.level) as f64;
             }
-            ship.health = ship.health.min(ship.max_health());
+            ship.health = ship.health.min(max_health);
         }
-        if ship.health >= ship.max_health() || port.is_none() {
+        if ship.health >= max_health || port.is_none() {
             ship.docking = false;
-        } else if ship.health < 0.75 * ship.max_health() && self.tick >= ship.ordered && !ship.docking {
+        } else if ship.health < 0.75 * max_health && self.tick >= ship.ordered && !ship.docking {
             ship.docking = port.is_some();
             ship.path.clear();
         }
@@ -489,7 +491,7 @@ impl World {
             let at = self.ship_at(id).expect("just seen");
             if rank < 2 && self.tick >= ship.loaded {
                 let lands = self.tick + self.distance(ship.at, at).isqrt() / SHELL_SPEED + 1;
-                let power = 200 + 25 * self.roll(ship.id, 50, 5);
+                let power = damage * (1.0 + 0.125 * self.roll(ship.id, 50, 5) as f64);
                 self.shells.push(Shell {
                     from: ship.at,
                     to: at,
@@ -497,9 +499,9 @@ impl World {
                     lands,
                     ship: id,
                     by: ship.id,
-                    damage: power as f64 * (1.0 + 0.2 * ship.stripes as f64),
+                    damage: power * (1.0 + 0.2 * ship.stripes as f64),
                 });
-                ship.loaded = self.tick + SHOT_TICKS;
+                ship.loaded = self.tick + reload;
             } else if rank == 3 && !ship.docking {
                 if self.distance(ship.at, at) <= CAPTURE_RANGE * CAPTURE_RANGE {
                     self.capture(ship, id);
@@ -508,7 +510,7 @@ impl World {
                 if self.tick.is_multiple_of(5) || ship.path.is_empty() {
                     ship.path = self.heading(ship.at, at);
                 }
-                ship.follow(2);
+                ship.follow(2 * speed);
                 return;
             }
         }
@@ -523,16 +525,17 @@ impl World {
                 ship.path = self.heading(ship.at, goal);
             }
         }
-        ship.follow(1);
+        ship.follow(speed);
     }
 
     fn patrol_point(&self, ship: &Warship) -> Option<u32> {
-        if self.distance(ship.at, ship.post) > (2 * PATROL * PATROL) {
+        let patrol = self.rules[ship.kind].patrol;
+        if self.distance(ship.at, ship.post) > (2 * patrol * patrol) {
             return Some(ship.post);
         }
         (0..8).find_map(|i| {
             let spot = |salt, middle: u32| {
-                (middle + map::hash(ship.id, self.tick * 8 + i, salt) % (2 * PATROL)).checked_sub(PATROL)
+                (middle + map::hash(ship.id, self.tick * 8 + i, salt) % (2 * patrol)).checked_sub(patrol)
             };
             let (x, y) = (spot(51, ship.post % self.width)?, spot(52, ship.post / self.width)?);
             let at = y * self.width + x;

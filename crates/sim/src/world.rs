@@ -1,14 +1,17 @@
 //! The state of a match, and how it moves on by a tick.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
+use crate::formula::Var;
+use crate::rules::MOST;
 use crate::{
-    Alliance, Attack, Boat, Building, Difficulty, Event, IMMUNE_TICKS, Interceptor, Kind, Nuke, Order,
-    Player, Rail, Request, Role, Shell, TICKS_PER_SECOND, TIME_LIMIT, TradeShip, Train, Warship, chart, map,
-    math, navy, units,
+    Alliance, Attack, Boat, Building, Difficulty, Event, Interceptor, Nuke, Order, Player, Rail, Request,
+    Role, Rules, Shell, TICKS_PER_SECOND, TradeShip, Train, Warship, chart, map, navy, ticks, units,
 };
 
 pub struct World {
+    pub rules: Rc<Rules>,
     pub width: u32,
     pub height: u32,
     /// Packed as in the `tile` crate.
@@ -44,7 +47,8 @@ pub struct World {
     pub fallout: u64,
     /// When each pair last asked for an alliance.
     pub(crate) asked: BTreeMap<(u32, u32), u32>,
-    pub(crate) mirvs: u32,
+    /// How many of each kind of nuke have been fired.
+    pub(crate) launched: Vec<u32>,
     pub(crate) ids: u32,
     pub(crate) lanes: navy::Lanes,
     pub(crate) search: units::Search,
@@ -53,8 +57,15 @@ pub struct World {
 
 impl World {
     /// Computer players start on the map; the match begins once every human has spawned.
-    pub fn new(width: u32, height: u32, seed: u32, difficulty: Difficulty, roles: &[Role]) -> Self {
-        let mut world = Self::on(width, map::generate(width, height, seed), roles);
+    pub fn new(
+        rules: Rc<Rules>,
+        width: u32,
+        height: u32,
+        seed: u32,
+        difficulty: Difficulty,
+        roles: &[Role],
+    ) -> Self {
+        let mut world = Self::on(rules, width, map::generate(width, height, seed), roles);
         world.difficulty = difficulty;
         world.players.iter_mut().for_each(|p| p.skill = difficulty);
         for (role, gap) in [(Role::Nation, 60), (Role::Tribe, 30)] {
@@ -67,10 +78,17 @@ impl World {
         world
     }
 
-    pub(crate) fn on(width: u32, mut tiles: Vec<u32>, roles: &[Role]) -> Self {
+    pub(crate) fn on(rules: Rc<Rules>, width: u32, mut tiles: Vec<u32>, roles: &[Role]) -> Self {
         assert!(roles.len() < 0xffff, "a tile holds a 16-bit owner");
         map::mark_ocean(&mut tiles, width);
-        let players = std::iter::once(Role::Tribe).chain(roles.iter().copied());
+        let players = std::iter::once(Role::Tribe).chain(roles.iter().copied()).map(|role| Player {
+            role,
+            levels: vec![0; rules.buildings.len()],
+            finished: vec![0; rules.buildings.len()],
+            bought: vec![0; rules.buildings.len()],
+            acted: vec![(0, 0); rules.actions.len()],
+            ..Default::default()
+        });
         Self {
             width,
             height: tiles.len() as u32 / width,
@@ -78,7 +96,7 @@ impl World {
             search: units::Search::new(tiles.len()),
             chart: chart::Chart::new(&tiles, width),
             tiles,
-            players: players.map(|role| Player { role, ..Default::default() }).collect(),
+            players: players.collect(),
             difficulty: Difficulty::Easy,
             changed: Vec::new(),
             events: Vec::new(),
@@ -100,9 +118,10 @@ impl World {
             winner: None,
             fallout: 0,
             asked: BTreeMap::new(),
-            mirvs: 0,
+            launched: vec![0; rules.nukes.len()],
             ids: 0,
             lanes: Default::default(),
+            rules,
         }
     }
 
@@ -113,7 +132,7 @@ impl World {
 
     /// Humans can't attack each other or nations just after the start, and nobody can nuke.
     pub fn immune(&self) -> bool {
-        self.tick < IMMUNE_TICKS
+        self.tick < ticks(self.rules.game.truce_seconds)
     }
 
     /// Applies the orders, then advances the world one tick. Invalid orders are ignored:
@@ -140,9 +159,13 @@ impl World {
         }
         for player in 1..self.players.len() {
             if self.players[player].alive() {
-                let (troops, income) = (self.grown(player), self.players[player].income());
+                let troops = self.grown(player);
+                let pay = self.difficulty.pick(self.rules.role(self.players[player].role).gold_per_second);
+                // What doesn't divide by ten is spread over the second.
+                let paid = |ticks: u32| pay * ticks as u64 / TICKS_PER_SECOND as u64;
+                let income = paid(self.tick) - paid(self.tick - 1);
                 self.players[player].troops = troops;
-                self.players[player].gold += income;
+                self.players[player].gain(income);
             }
         }
         self.move_attacks();
@@ -168,7 +191,7 @@ impl World {
             Order::Upgrade { player, at } => self.upgrade(player, at),
             Order::Demolish { player, at } => self.demolish(player, at),
             Order::Nuke { player, weapon, at } => self.launch(player, weapon, at),
-            Order::Warship { player, at } => self.buy_warship(player, at),
+            Order::Warship { player, kind, at } => self.buy_warship(player, kind, at),
             Order::MoveWarship { player, ship, at } => self.order_warship(player, ship, at),
             Order::Ally { player, with } => self.ally(player, with),
             Order::Refuse { player, from } => self.refuse(player, from),
@@ -176,39 +199,80 @@ impl World {
             Order::Give { player, to, troops, gold } => self.give(player, to, troops, gold),
             Order::Embargo { player, on, stop } => self.embargo(player, on, stop),
             Order::Target { player, who } => self.target(player, who),
+            Order::Act { player, action } => self.act(player, action),
         }
     }
 
     pub fn max_troops(&self, player: u32) -> u64 {
         let p = &self.players[player as usize];
-        let land = 2.0 * (1000.0 * math::pow(p.tiles as f64, 0.6) + 50_000.0);
-        let max = land + 250_000.0 * p.finished[Kind::City as usize] as f64;
-        (max * match p.role {
-            Role::Human => 1.0,
-            Role::Nation => self.difficulty.pick([0.5, 0.75, 0.85, 1.0]),
-            Role::Tribe => 1.0 / 3.0,
-        }) as u64
+        let rooms = self.rules.buildings.iter().zip(&p.finished);
+        let max = rooms
+            .fold(self.rules.troops.most.eval(&[(Var::Tiles, p.tiles as f64)]), |max, (b, &levels)| {
+                max + b.holds_troops as f64 * levels as f64
+            });
+        let share = self.difficulty.pick(self.rules.role(p.role).most_troops);
+        (max * share).clamp(1.0, MOST as f64) as u64
     }
 
-    /// The player's troops a tick from now: fastest at two fifths full.
+    /// The player's troops a tick from now.
     pub fn grown(&self, player: usize) -> u64 {
         let p = &self.players[player];
         let (troops, max) = (p.troops as f64, self.max_troops(player as u32) as f64);
-        let rate = (10.0 + math::pow(troops, 0.73) / 4.0) * (1.0 - troops / max);
-        let rate = rate
-            * match p.role {
-                Role::Human => 1.0,
-                Role::Nation => self.difficulty.pick([0.9, 0.95, 0.97, 1.0]),
-                Role::Tribe => 0.5,
-            };
+        let vars = [(Var::Tiles, p.tiles as f64), (Var::Troops, troops), (Var::Most, max)];
+        let rate = self.rules.troops.growth.eval(&vars);
+        let rate = rate * self.difficulty.pick(self.rules.role(p.role).growth);
         (troops + rate).min(max) as u64
+    }
+
+    pub fn action_price(&self, player: u32, action: u8) -> u64 {
+        let used = self.players[player as usize].acted[action as usize].0;
+        self.rules.actions[action as usize].price.whole(&[(Var::Used, used as f64)])
+    }
+
+    /// Ticks until the player can buy the action again.
+    pub fn action_cooldown(&self, player: u32, action: u8) -> u32 {
+        self.players[player as usize].acted[action as usize].1.saturating_sub(self.tick)
+    }
+
+    /// Why the player can't buy an action, if they can't.
+    pub fn can_act(&self, player: u32, action: u8) -> Result<(), &'static str> {
+        let Some(rules) = self.rules.actions.get(action as usize).filter(|_| self.is_player(player)) else {
+            return Err("Not possible");
+        };
+        if self.action_cooldown(player, action) > 0 {
+            return Err("Not ready yet");
+        }
+        let me = &self.players[player as usize];
+        if me.gold < self.action_price(player, action) {
+            return Err("Not enough gold");
+        }
+        if rules.gives.gold == 0 && me.troops >= self.max_troops(player) {
+            return Err("You have no room for more troops");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn act(&mut self, player: u32, action: u8) {
+        if self.can_act(player, action).is_err() {
+            return;
+        }
+        let (price, room) = (self.action_price(player, action), self.max_troops(player));
+        let rules = &self.rules.actions[action as usize];
+        let p = &mut self.players[player as usize];
+        p.gold -= price;
+        p.gain(rules.gives.gold);
+        p.troops += rules.gives.troops.min(room.saturating_sub(p.troops));
+        let used = p.acted[action as usize].0;
+        p.acted[action as usize] = (used + 1, self.tick + rules.cooldown_ticks());
     }
 
     pub(crate) fn check_winner(&mut self) {
         let by_land = |&p: &u32| (self.players[p as usize].tiles, std::cmp::Reverse(p));
         let Some(first) = (1..self.players.len() as u32).max_by_key(by_land) else { return };
         let share = self.players[first as usize].tiles * 100;
-        if share > 80 * (self.land - self.fallout) && share > 0 || self.tick >= TIME_LIMIT {
+        let game = &self.rules.game;
+        let over = self.tick >= ticks(game.time_limit_minutes * 60.0);
+        if share > game.win_share * (self.land - self.fallout) && share > 0 || over {
             self.winner = Some(first);
             self.events.push(Event::Won { player: first });
         }
@@ -292,11 +356,8 @@ impl World {
         }
         // The clicked tile itself can only be missed on a map this small.
         self.take(at, player);
-        let troops = match self.players[player as usize].role {
-            Role::Human => 25_000,
-            Role::Nation => self.difficulty.pick([12_500, 18_750, 22_000, 25_000]),
-            Role::Tribe => 10_000,
-        };
+        let role = self.rules.role(self.players[player as usize].role);
+        let troops = self.difficulty.pick(role.start_troops);
         let p = &mut self.players[player as usize];
         (p.troops, p.spawned, p.home) = (troops, true, at);
     }

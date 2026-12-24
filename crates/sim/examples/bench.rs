@@ -3,7 +3,7 @@
 #![expect(clippy::disallowed_methods, reason = "it measures time")]
 use std::time::Instant;
 
-use sim::{Difficulty, Role, TICKS_PER_SECOND, World};
+use sim::{Difficulty, Role, Rules, TICKS_PER_SECOND, World};
 
 fn main() {
     let number = |i, or| std::env::args().nth(i).map_or(or, |n| n.parse().expect("a whole number"));
@@ -11,7 +11,7 @@ fn main() {
     let difficulty = Difficulty::ALL[number(3, 3) as usize];
     let roles: Vec<Role> = [vec![Role::Nation; 70], vec![Role::Tribe; 400]].concat();
     let start = Instant::now();
-    let mut world = World::new(2048, 1024, seed, difficulty, &roles);
+    let mut world = World::new(Rules::base(), 2048, 1024, seed, difficulty, &roles);
     println!("start in {:?}: {} of {} tiles are land", start.elapsed(), world.land, world.tiles.len());
     let mut times = Vec::new();
     for tick in 1..=minutes * 60 * TICKS_PER_SECOND {

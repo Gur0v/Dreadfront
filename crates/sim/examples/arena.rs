@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
-use sim::{Difficulty, Role, TICKS_PER_SECOND, World};
+use sim::{Difficulty, Role, Rules, TICKS_PER_SECOND, World};
 
 const NATIONS: usize = 12;
 
@@ -14,7 +14,7 @@ const NATIONS: usize = 12;
 /// and the other side's.
 fn play(seed: u32, sides: [Difficulty; 2], swap: u32, minutes: u32) -> [f64; 4] {
     let roles = [vec![Role::Nation; NATIONS], vec![Role::Tribe; 60]].concat();
-    let mut world = World::new(1024, 512, seed, Difficulty::Impossible, &roles);
+    let mut world = World::new(Rules::base(), 1024, 512, seed, Difficulty::Impossible, &roles);
     let side = |id: usize| (id as u32 + swap) as usize % 2;
     for id in 1..=NATIONS {
         world.players[id].skill = sides[side(id)];

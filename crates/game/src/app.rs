@@ -134,6 +134,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.game.scale = scale_factor,
             WindowEvent::Focused(false) => self.game.held.clear(),
+            WindowEvent::Focused(true) => self.game.focus(),
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     self.game.key(key, event.state.is_pressed());

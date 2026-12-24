@@ -1,53 +1,7 @@
 //! Buildings, and the searches that find ways over the map.
 
-use crate::{Event, Role, TICKS_PER_SECOND, World};
-
-/// Tiles between any two buildings.
-const SPACING: u32 = 15;
-pub const POST_RADIUS: u32 = 30;
-/// How far a factory's railway reaches.
-pub const RAIL_RADIUS: u32 = 110;
-/// Long enough for an attacker to save the building by capturing it.
-pub const DEMOLITION_TICKS: u32 = 10 * TICKS_PER_SECOND;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Kind {
-    /// Room for more troops.
-    City,
-    /// Sends out trade ships.
-    Port,
-    /// Sends out trains.
-    Factory,
-    /// Makes the land around it hard to take.
-    Post,
-    /// Launches nukes.
-    Silo,
-    /// Shoots nukes down.
-    Sam,
-}
-
-impl Kind {
-    pub const ALL: [Self; 6] = [Self::City, Self::Port, Self::Factory, Self::Post, Self::Silo, Self::Sam];
-
-    pub fn of(tile: u32) -> Option<Self> {
-        Self::ALL.get((tile::building(tile) as usize).wrapping_sub(1)).copied()
-    }
-
-    /// Whether trains stop at it.
-    pub(crate) fn is_station(self) -> bool {
-        matches!(self, Self::City | Self::Port | Self::Factory)
-    }
-
-    pub const fn build_ticks(self) -> u32 {
-        TICKS_PER_SECOND
-            * match self {
-                Self::City | Self::Factory => 2,
-                Self::Port | Self::Post => 5,
-                Self::Silo => 10,
-                Self::Sam => 30,
-            }
-    }
-}
+use crate::formula::Var;
+use crate::{BuildingRules, Event, Kind, Role, World, ticks};
 
 /// Belongs to whoever owns the tile.
 #[derive(Clone, Debug)]
@@ -57,13 +11,13 @@ pub struct Building {
     pub level: u32,
     /// The tick it's finished.
     pub done: u32,
-    /// The ticks a silo's or SAM's tubes are loaded, one for each level.
+    /// The ticks its tubes are loaded, one for each level, if it launches or intercepts nukes.
     pub tubes: Vec<u32>,
     /// The tick it's torn down.
     pub gone: Option<u32>,
-    /// Trade ships a port has failed to send in a row.
+    /// Trade ships a harbor has failed to send in a row.
     pub(crate) failures: u32,
-    /// The tick a factory can send the next train.
+    /// The tick it can send the next train.
     pub(crate) next_train: u32,
 }
 
@@ -136,15 +90,24 @@ impl Search {
 impl World {
     pub fn price(&self, player: u32, kind: Kind) -> u64 {
         let p = &self.players[player as usize];
-        let owned = |k: Kind| p.levels[k as usize].min(p.bought[k as usize]) as u64;
-        let doubling = |n: u64| 125_000 << n.min(3);
-        match kind {
-            Kind::City => doubling(owned(Kind::City)),
-            Kind::Port | Kind::Factory => doubling(owned(Kind::Port) + owned(Kind::Factory)),
-            Kind::Post => (50_000 * (owned(kind) + 1)).min(250_000),
-            Kind::Silo => 1_000_000,
-            Kind::Sam => (1_500_000 * (owned(kind) + 1)).min(3_000_000),
-        }
+        let rules = &self.rules[kind];
+        let owned = |k: &Kind| p.levels[k.index()].min(p.bought[k.index()]) as u64;
+        rules.price.whole(&[(Var::Owned, rules.priced.iter().map(owned).sum::<u64>() as f64)])
+    }
+
+    /// The player's levels of all buildings with an ability, building sites included.
+    pub(crate) fn levels(&self, player: u32, able: impl Fn(&BuildingRules) -> bool) -> u32 {
+        let levels = self.rules.buildings.iter().zip(&self.players[player as usize].levels);
+        levels.filter(|(b, _)| able(b)).map(|(_, n)| n).sum()
+    }
+
+    /// Whether the player has a finished building with an ability.
+    pub fn has(&self, player: u32, able: impl Fn(&BuildingRules) -> bool) -> bool {
+        self.rules
+            .buildings
+            .iter()
+            .zip(&self.players[player as usize].finished)
+            .any(|(b, &n)| n > 0 && able(b))
     }
 
     pub fn building(&self, at: u32) -> Option<&Building> {
@@ -153,23 +116,24 @@ impl World {
 
     /// Where the building would go, or why it can't.
     pub fn can_build(&self, player: u32, kind: Kind, at: u32) -> Result<u32, &'static str> {
-        if !self.is_player(player) || at as usize >= self.tiles.len() {
+        let known = kind.index() < self.rules.buildings.len();
+        if !known || !self.is_player(player) || at as usize >= self.tiles.len() {
             return Err("Not possible");
         }
         if self.players[player as usize].gold < self.price(player, kind) {
             return Err("Not enough gold");
         }
-        let reach = (2 * SPACING).pow(2);
+        let (gap, harbor) = (self.rules.game.building_gap, self.rules[kind].harbor);
+        let reach = (2 * gap).pow(2);
         let near: Vec<u32> =
             self.buildings.iter().map(|b| b.at).filter(|&b| self.distance(b, at) <= reach).collect();
-        let clear = |t: u32| near.iter().all(|&b| self.distance(b, t) >= SPACING * SPACING);
-        let fits =
-            |t: &u32| self.owner(*t) == player && (kind != Kind::Port || self.on_coast(*t)) && clear(*t);
-        let closest = self.around(at, SPACING).filter(fits).min_by_key(|&t| self.distance(t, at));
+        let clear = |t: u32| near.iter().all(|&b| self.distance(b, t) >= gap * gap);
+        let fits = |t: &u32| self.owner(*t) == player && (!harbor || self.on_coast(*t)) && clear(*t);
+        let closest = self.around(at, gap).filter(fits).min_by_key(|&t| self.distance(t, at));
         closest.ok_or_else(|| {
-            if !self.around(at, SPACING).any(|t| self.owner(t) == player) {
+            if !self.around(at, gap).any(|t| self.owner(t) == player) {
                 "Not your land"
-            } else if kind == Kind::Port && !self.around(at, SPACING).any(|t| self.on_coast(t)) {
+            } else if harbor && !self.around(at, gap).any(|t| self.on_coast(t)) {
                 "Needs a coast"
             } else {
                 "Too close to a building"
@@ -182,12 +146,13 @@ impl World {
         let price = self.price(player, kind);
         let p = &mut self.players[player as usize];
         p.gold -= price;
-        p.levels[kind as usize] += 1;
-        p.bought[kind as usize] += 1;
-        self.tiles[at as usize] = tile::with_building(self.tiles[at as usize], kind as u32 + 1);
+        p.levels[kind.index()] += 1;
+        p.bought[kind.index()] += 1;
+        self.tiles[at as usize] = tile::with_building(self.tiles[at as usize], kind.on_tile());
         self.changed.push(at);
-        let done = self.tick + kind.build_ticks();
-        let tubes = if matches!(kind, Kind::Silo | Kind::Sam) { vec![done] } else { Vec::new() };
+        let rules = &self.rules[kind];
+        let done = self.tick + rules.build_ticks();
+        let tubes = if rules.has_tubes() { vec![done] } else { Vec::new() };
         self.buildings.push(Building {
             at,
             kind,
@@ -198,8 +163,8 @@ impl World {
             failures: 0,
             next_train: done,
         });
-        if kind == Kind::Post {
-            for t in self.around(at, POST_RADIUS) {
+        if let Some(guards) = self.rules[kind].guards {
+            for t in self.around(at, guards.radius) {
                 let mine = if self.owner(t) == player { tile::GUARDED } else { 0 };
                 self.tiles[t as usize] |= tile::NEAR_POST | mine;
                 self.changed.push(t);
@@ -209,11 +174,13 @@ impl World {
 
     /// Why the player can't add a level to the building on the tile, if they can't.
     pub fn can_upgrade(&self, player: u32, at: u32) -> Result<(), &'static str> {
-        let Some(b) = self.building(at).filter(|b| self.owner(b.at) == player) else {
+        // The tile answers for most without a search.
+        let mine = self.tiles.get(at as usize).is_some_and(|&t| tile::owner(t) == player);
+        let Some(b) = mine.then(|| self.building(at)).flatten() else {
             return Err("Not your building");
         };
-        if b.kind == Kind::Post {
-            return Err("Defence posts have one level");
+        if self.rules[b.kind].highest_level.is_some_and(|most| b.level >= most) {
+            return Err("No more levels");
         }
         if b.done > self.tick || b.gone.is_some() {
             return Err("Not finished");
@@ -233,11 +200,11 @@ impl World {
         let price = self.price(player, kind);
         let p = &mut self.players[player as usize];
         p.gold -= price;
-        p.levels[kind as usize] += 1;
-        p.bought[kind as usize] += 1;
+        p.levels[kind.index()] += 1;
+        p.bought[kind.index()] += 1;
         self.buildings[i].level += 1;
-        if matches!(kind, Kind::Silo | Kind::Sam) {
-            self.buildings[i].tubes.push(self.tick + crate::SILO_RELOAD);
+        if self.rules[kind].has_tubes() {
+            self.buildings[i].tubes.push(self.tick + self.rules[kind].reload_ticks());
         }
     }
 
@@ -248,67 +215,84 @@ impl World {
             return;
         }
         if let Some(b) = self.buildings.iter_mut().find(|b| b.at == at && b.gone.is_none()) {
-            b.gone = Some(self.tick + DEMOLITION_TICKS);
-            self.players[player as usize].next_demolition = self.tick + DEMOLITION_TICKS;
+            // Long enough for an attacker to save the building by capturing it.
+            let gone = self.tick + ticks(self.rules.game.demolition_seconds);
+            b.gone = Some(gone);
+            self.players[player as usize].next_demolition = gone;
         }
     }
 
     /// Finishes demolitions and counts everyone's levels.
     pub(crate) fn count_buildings(&mut self) {
         let mut posts = Vec::new();
-        let (tick, tiles, changed) = (self.tick, &mut self.tiles, &mut self.changed);
+        let (tick, rules, tiles, changed) = (self.tick, &self.rules, &mut self.tiles, &mut self.changed);
         self.buildings.retain(|b| {
             let stays = b.gone.is_none_or(|gone| tick < gone);
             if !stays {
                 tiles[b.at as usize] = tile::with_building(tiles[b.at as usize], 0);
                 changed.push(b.at);
-                posts.extend((b.kind == Kind::Post).then_some(b.at));
+                posts.extend(rules[b.kind].guards.map(|g| (b.at, g.radius)));
             }
             stays
         });
-        posts.into_iter().for_each(|p| self.unguard(p));
+        posts.into_iter().for_each(|(at, radius)| self.guard_again(at, radius));
         for p in &mut self.players {
-            (p.levels, p.finished) = Default::default();
+            p.levels.fill(0);
+            p.finished.fill(0);
         }
         for b in &self.buildings {
             let p = &mut self.players[tile::owner(self.tiles[b.at as usize]) as usize];
-            p.levels[b.kind as usize] += b.level;
+            p.levels[b.kind.index()] += b.level;
             if b.done <= tick {
-                p.finished[b.kind as usize] += b.level;
+                p.finished[b.kind.index()] += b.level;
             }
         }
     }
 
-    /// The flags for a tile near posts, if it belonged to `owner`.
+    /// The flags for a tile that defence posts may be near, if it belonged to `owner`.
     pub(crate) fn post_flags(&self, at: u32, owner: u32) -> u32 {
-        let near =
-            |b: &&Building| b.kind == Kind::Post && self.distance(b.at, at) <= POST_RADIUS * POST_RADIUS;
+        self.flags_from(&self.buildings, at, owner)
+    }
+
+    fn flags_from<'a>(&self, buildings: impl IntoIterator<Item = &'a Building>, at: u32, owner: u32) -> u32 {
         let mut flags = 0;
-        for b in self.buildings.iter().filter(near) {
-            flags |= tile::NEAR_POST | if self.owner(b.at) == owner { tile::GUARDED } else { 0 };
+        for b in buildings {
+            if self.rules[b.kind].guards.is_some_and(|g| self.distance(b.at, at) <= g.radius * g.radius) {
+                flags |= tile::NEAR_POST | if self.owner(b.at) == owner { tile::GUARDED } else { 0 };
+            }
         }
         flags
     }
 
-    /// Updates the tiles around a post that's gone.
-    pub(crate) fn unguard(&mut self, at: u32) {
-        for t in self.around(at, POST_RADIUS) {
-            let flags = self.post_flags(t, self.owner(t));
+    /// Updates the tiles around a defence post that's gone or has changed sides.
+    pub(crate) fn guard_again(&mut self, at: u32, radius: u32) {
+        let near = |b: &&Building| {
+            let reach = self.rules[b.kind].guards.map(|g| g.radius + radius);
+            reach.is_some_and(|reach| self.distance(b.at, at) <= reach * reach)
+        };
+        let near: Vec<Building> = self.buildings.iter().filter(near).cloned().collect();
+        for t in self.around(at, radius) {
+            let flags = self.flags_from(&near, t, self.owner(t));
             let tile = &mut self.tiles[t as usize];
             *tile = *tile & !(tile::NEAR_POST | tile::GUARDED) | flags;
             self.changed.push(t);
         }
     }
 
-    /// Whether a defence post of the owner's covers the tile.
-    pub(crate) fn guarded(&self, at: u32, owner: u32) -> bool {
-        self.tiles[at as usize] & tile::NEAR_POST != 0
-            && self.buildings.iter().any(|b| {
-                b.kind == Kind::Post
-                    && b.done <= self.tick
-                    && self.distance(b.at, at) <= POST_RADIUS * POST_RADIUS
-                    && self.owner(b.at) == owner
-            })
+    /// How many times the troops and time the tile costs, if the owner's defence posts cover it. Of
+    /// several, the strongest counts.
+    pub(crate) fn guard(&self, at: u32, owner: u32) -> Option<(f64, f64)> {
+        if self.tiles[at as usize] & tile::NEAR_POST == 0 {
+            return None;
+        }
+        let guards = self.buildings.iter().filter_map(|b| {
+            let g = self.rules[b.kind].guards?;
+            let covers = b.done <= self.tick
+                && self.distance(b.at, at) <= g.radius * g.radius
+                && self.owner(b.at) == owner;
+            covers.then_some((g.losses, g.time))
+        });
+        guards.reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
     }
 
     /// Whether ships can reach the land tile.
@@ -318,7 +302,7 @@ impl World {
     }
 
     pub(crate) fn earn(&mut self, player: u32, at: u32, gold: u64) {
-        self.players[player as usize].gold += gold;
+        self.players[player as usize].gain(gold);
         if self.players[player as usize].role == Role::Human {
             self.events.push(Event::Income { player, at, gold });
         }

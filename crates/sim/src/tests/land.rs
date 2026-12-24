@@ -7,7 +7,7 @@ fn counts_match_the_map() {
     for player in 1..w.players.len() as u32 {
         w.players[player as usize].gold += 10_000_000;
         for at in w.edge(player).step_by(40).take(5).collect::<Vec<_>>() {
-            w.step(&[Order::Build { player, kind: Kind::Post, at }]);
+            w.step(&[Order::Build { player, kind: Kind::POST, at }]);
         }
     }
     run(&mut w, 200);
@@ -22,10 +22,10 @@ fn counts_match_the_map() {
     assert!(w.tiles.iter().all(|&t| tile::is_land(t) || tile::owner(t) == tile::NOBODY));
     let on_map = w.tiles.iter().filter(|&&t| tile::building(t) != 0).count();
     assert_eq!(on_map, w.buildings.len());
-    let posts: Vec<u32> = w.buildings.iter().filter(|b| b.kind == Kind::Post).map(|b| b.at).collect();
+    let posts: Vec<u32> = w.buildings.iter().filter(|b| b.kind == Kind::POST).map(|b| b.at).collect();
     assert!(!posts.is_empty());
     for t in 0..w.tiles.len() as u32 {
-        let near = || posts.iter().filter(|&&p| w.distance(p, t) <= POST_RADIUS * POST_RADIUS);
+        let near = || posts.iter().filter(|&&p| w.distance(p, t) <= 30 * 30);
         let has = |flag| w.tiles[t as usize] & flag != 0;
         assert_eq!(has(tile::NEAR_POST), near().count() > 0, "tile {t}");
         let own = w.owner(t) != tile::NOBODY && near().any(|&p| w.owner(p) == w.owner(t));
@@ -116,8 +116,9 @@ fn pace() {
     let field = |size: u32, roles: &[Role]| {
         let rim = |v: u32| v < 4 || v >= size - 4;
         let height = |t: u32| if rim(t % size) || rim(t / size) { 50 } else { 110 };
-        let mut w = World::on(size, (0..size * size).map(|t| tile::new(height(t))).collect(), roles);
-        w.tick = IMMUNE_TICKS;
+        let mut w =
+            World::on(Rules::base(), size, (0..size * size).map(|t| tile::new(height(t))).collect(), roles);
+        w.tick = TRUCE;
         w
     };
     // The random numbers differ, and either may start counting a tick earlier.

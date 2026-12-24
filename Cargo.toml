@@ -14,6 +14,9 @@ tile = { path = "crates/tile" }
 sim = { path = "crates/sim" }
 shaders = { path = "crates/shaders" }
 bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+# Mods can add buildings; they come in the order of the files.
+toml = { version = "1", features = ["preserve_order"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

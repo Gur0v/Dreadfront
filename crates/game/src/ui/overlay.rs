@@ -2,13 +2,12 @@
 
 use std::f64::consts::{PI, TAU};
 
-use sim::{Kind, POST_RADIUS, RAIL_RADIUS, Role, Weapon, World, arc, sam_range};
+use sim::{Kind, Role, World, arc};
 use spirv_std::glam::Vec2;
 use vello::kurbo::{BezPath, Circle, Point, Rect, Shape};
 use vello::peniko::Color;
 
 use crate::game::{Game, ME, Tool};
-use crate::ui::hud::kind_icon;
 use crate::ui::look;
 use crate::ui::paint::{
     ALLIED, BLACK, CENTER, GOLD, HOSTILE, INK, Icon, MUTED, OURS, PANEL, Painter, WARNING, WHITE, rgb, short,
@@ -29,18 +28,6 @@ fn badge(at: Point, radius: f64, sides: u32) -> BezPath {
     }
     path.close_path();
     path
-}
-
-/// The badge's corners, and its size next to a city's.
-fn shape(kind: Kind) -> (u32, f64) {
-    match kind {
-        Kind::City => (0, 1.0),
-        Kind::Port => (5, 1.08),
-        Kind::Factory => (6, 1.08),
-        Kind::Post => (8, 1.0),
-        Kind::Sam => (4, 1.2),
-        Kind::Silo => (3, 1.4),
-    }
 }
 
 struct Map<'a> {
@@ -186,7 +173,12 @@ impl Map<'_> {
         for ship in &self.world.warships {
             let at = self.game.pixel_of(self.game.glide(ship.id, ship.at));
             let picked = self.game.fleet.contains(&ship.id);
-            self.ship(at, 11.0, Icon::Warship, look::color(self.world, ship.player));
+            self.ship(
+                at,
+                11.0,
+                Tool::Warship(ship.kind).words(&self.world.rules).2,
+                look::color(self.world, ship.player),
+            );
             // Other people's fights are only noise.
             let ours = |prey| ship.player == ME || self.world.ship_owner(prey) == Some(ME);
             if picked || ship.prey.is_some_and(ours) {
@@ -194,7 +186,7 @@ impl Map<'_> {
                 let color = if picked { WHITE } else { HOSTILE };
                 self.p.dashes(2.0 * self.s, 6.0 * self.s, self.game.now * 15.0, color, &ring);
             }
-            let health = ship.health / ship.max_health();
+            let health = ship.health / self.world.max_health(ship);
             if health < 1.0 && self.zoom > 1.0 {
                 let color = match health {
                     h if h < 0.33 => HOSTILE,
@@ -244,13 +236,18 @@ impl Map<'_> {
     /// Draws a building's badge in the colors of its middle, rim and icon. Returns its radius
     /// and outline.
     fn emblem(&mut self, kind: Kind, at: Point, box_: f64, colors: [Color; 3]) -> (f64, BezPath) {
-        let (sides, scale) = shape(kind);
+        let sim::Badge { corners: sides, size: scale } = self.world.rules[kind].badge;
         let r = box_ * 0.3 * self.s * scale;
         let badge = badge(at, r, sides);
         self.p.fill(colors[0], &badge);
         self.p.stroke(r * 0.12, colors[1], &badge);
         let (low, glyph) = if sides == 3 { (r * 0.04, 0.46) } else { (0.0, 0.56) };
-        self.p.icon(kind_icon(kind), (at.x, at.y + low), r * glyph / scale.sqrt(), colors[2]);
+        self.p.icon(
+            Tool::Build(kind).words(&self.world.rules).2,
+            (at.x, at.y + low),
+            r * glyph / scale.sqrt(),
+            colors[2],
+        );
         (r, badge)
     }
 
@@ -302,14 +299,15 @@ impl Map<'_> {
                 self.p.outlined(&level, 14.0 * self.s, above, CENTER, WHITE, Some((1.5 * self.s, BLACK)));
             }
             let part = |left: u32, whole: u32| 1.0 - left as f64 / whole as f64;
-            let tick = self.world.tick;
+            let (tick, rules) = (self.world.tick, &self.world.rules);
             let progress = if !ready {
-                Some(part(b.done - tick, b.kind.build_ticks()))
+                Some(part(b.done - tick, rules[b.kind].build_ticks()))
             } else if let Some(gone) = b.gone {
-                Some(1.0 - part(gone.saturating_sub(tick), sim::DEMOLITION_TICKS))
+                Some(1.0 - part(gone.saturating_sub(tick), sim::ticks(rules.game.demolition_seconds)))
             } else {
                 let next = b.tubes.iter().min().filter(|t| **t > tick);
-                next.map(|t| part((t - tick).min(sim::SILO_RELOAD), sim::SILO_RELOAD))
+                let reload = rules[b.kind].reload_ticks();
+                next.map(|t| part((t - tick).min(reload), reload))
             };
             if let Some(progress) = progress {
                 let under = badge.bounding_box().y1 + 6.0 * self.s;
@@ -325,18 +323,25 @@ impl Map<'_> {
     /// How far SAMs reach, while that matters.
     fn ranges(&mut self) {
         let Some(tool) = self.game.tool else { return };
-        let relevant = [Kind::City, Kind::Silo, Kind::Sam].map(Tool::Build);
-        if !relevant.contains(&tool) && !matches!(tool, Tool::Nuke(_)) {
+        let rules = &self.world.rules;
+        let relevant = match tool {
+            Tool::Build(kind) => {
+                rules[kind].holds_troops > 0 || rules[kind].launches || rules[kind].intercepts.is_some()
+            }
+            Tool::Nuke(_) => true,
+            _ => false,
+        };
+        if !relevant {
             return;
         }
-        for b in self.world.buildings.iter().filter(|b| b.kind == Kind::Sam) {
+        for b in self.world.buildings.iter().filter(|b| rules[b.kind].intercepts.is_some()) {
             let owner = self.world.owner(b.at);
             let color = match owner {
                 ME => OURS,
                 _ if self.world.allied(owner, ME) => ALLIED,
                 _ => HOSTILE,
             };
-            let ring = Circle::new(self.at(b.at), sam_range(b.level) as f64 * self.zoom);
+            let ring = Circle::new(self.at(b.at), rules[b.kind].range(b.level) as f64 * self.zoom);
             self.p.dashes(2.0 * self.s, 10.0 * self.s, self.game.now * 12.0, color, &ring);
         }
     }
@@ -358,31 +363,29 @@ impl Map<'_> {
         let partial = self.game.partial();
         for nuke in &self.world.nukes {
             let color = look::color(self.world, nuke.player);
+            let rules = &self.world.rules[nuke.weapon];
+            let part = nuke.part;
             let step = (self.world.tick - nuke.launched) as usize;
             let pixel = |p: (f32, f32)| self.game.pixel_of(Vec2::new(p.0, p.1));
-            // Warheads start where their missile split, in the air.
-            let start = if nuke.weapon == Weapon::Warhead { pixel(nuke.path[0]) } else { self.at(nuke.from) };
+            // Those start where that happened, in the air.
+            let start = if part { pixel(nuke.path[0]) } else { self.at(nuke.from) };
             let point =
                 |i: usize| if i == 0 { start } else { pixel(nuke.path[(i - 1).min(nuke.path.len() - 1)]) };
             let at = point(step).lerp(point(step + 1), partial);
-            if nuke.weapon != Weapon::Warhead {
+            if !part {
                 let mut trail = BezPath::new();
                 trail.move_to(start);
                 (1..=step).for_each(|i| trail.line_to(point(i)));
                 trail.line_to(at);
                 self.p.stroke(self.zoom.clamp(1.5, 3.0 * self.s), color.with_alpha(0.8), &trail);
             }
-            // How big it is in tiles, and at least in pixels.
-            let (icon, tiles, least) = match nuke.weapon {
-                Weapon::Atom => (Icon::Atom, 2.2, 7.0),
-                Weapon::Hydrogen => (Icon::Hydrogen, 3.0, 8.5),
-                Weapon::Mirv => (Icon::Mirv, 3.6, 9.5),
-                Weapon::Warhead => (Icon::Atom, 1.0, 3.0),
-            };
-            let size = (tiles * self.zoom).max(least * self.s);
+            // From afar, bigger ones still look bigger.
+            let least = if part { 3.0 } else { 3.1 + 1.78 * rules.size };
+            let size = (rules.size * self.zoom).max(least * self.s);
+            let icon = Icon::named(&rules.icon);
             let (now, next) = (point(step + 1) - point(step), point(step + 2) - point(step + 1));
             self.missile(icon, at, size, now.lerp(next, partial), color);
-            if nuke.weapon == Weapon::Warhead || nuke.weapon == Weapon::Mirv {
+            if part || rules.split.is_some() {
                 continue;
             }
             let danger = match nuke.player {
@@ -391,7 +394,7 @@ impl Map<'_> {
                 _ => HOSTILE,
             };
             let pulse = 0.6 + 0.4 * (self.game.now * 6.0).sin() as f32;
-            let ring = Circle::new(self.at(nuke.to), nuke.weapon.radii().1 as f64 * self.zoom);
+            let ring = Circle::new(self.at(nuke.to), rules.blast.half as f64 * self.zoom);
             self.p.fill(danger.with_alpha(0.1), &ring);
             self.p.dashes(2.5 * self.s, 12.0 * self.s, self.game.now * 25.0, danger.with_alpha(pulse), &ring);
         }
@@ -412,8 +415,7 @@ impl Map<'_> {
         for blast in &self.game.blasts {
             let (at, age) = (self.game.pixel_of(blast.at), self.game.now - blast.born);
             let (reach, long) = match blast.weapon {
-                Some(Weapon::Hydrogen) => (160.0, 1.5),
-                Some(_) => (70.0, 1.5),
+                Some(weapon) => ((1.6 * self.world.rules[weapon].blast.half as f64).max(70.0), 1.5),
                 None => (14.0, 0.8),
             };
             if !self.visible(at, reach * self.zoom) || age >= long {
@@ -565,15 +567,17 @@ impl Map<'_> {
             false => HOSTILE,
         };
         let range = match tool {
-            Tool::Build(Kind::Factory) => RAIL_RADIUS,
-            Tool::Build(Kind::Post) => POST_RADIUS,
-            Tool::Build(Kind::Sam) => sam_range(1),
-            Tool::Nuke(weapon) => weapon.radii().1,
+            Tool::Build(kind) => {
+                let rules = &self.world.rules[kind];
+                let rails = rules.sends_trains.map_or(0, |r| r.radius);
+                rails.max(rules.guards.map_or(0, |g| g.radius)).max(rules.range(1))
+            }
+            Tool::Nuke(weapon) => self.world.rules[weapon].blast.half,
             _ => 0,
         };
         let mut paint = color;
         if let Tool::Nuke(weapon) = tool {
-            if ok && !self.world.blast_betrays(ME, site, weapon.radii(), weapon.betrayal()).is_empty() {
+            if ok && !self.world.blast_betrays(ME, site, self.world.rules[weapon].blast).is_empty() {
                 paint = WARNING;
             }
             if let Ok(silo) = self.world.can_nuke(ME, weapon, site) {
@@ -601,7 +605,7 @@ impl Map<'_> {
             let (r, _) = self.emblem(kind, at, self.box_().max(24.0), colors);
             low = low.max(r);
         } else {
-            let icon = crate::ui::hud::tool_icon(tool);
+            let icon = tool.words(&self.world.rules).2;
             self.p.rimmed(icon, at, 9.0 * s, WHITE, Some((1.5 * s, BLACK.with_alpha(0.85))));
         }
         let price = tool.price(self.world);

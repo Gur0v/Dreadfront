@@ -61,7 +61,7 @@ pub const fn is_land(tile: u32) -> bool {
     height(tile) >= SEA
 }
 
-/// The building on the tile, 0 for none.
+/// The building on the tile, 0 for none and 7 for any that mods added.
 pub const fn building(tile: u32) -> u32 {
     (tile >> 24) & 7
 }

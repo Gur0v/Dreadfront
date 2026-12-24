@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{Difficulty, Kind, Order, Role, TICKS_PER_SECOND, Weapon, World, map};
+use crate::{Difficulty, Kind, Order, Role, Ship, TICKS_PER_SECOND, Weapon, World, map};
 
 /// The armies a computer player keeps, as shares of its largest possible one.
 struct Nerve {
@@ -274,47 +274,47 @@ impl World {
         let easy = self.difficulty == Difficulty::Easy;
         let siege = !easy && marching > 0.35 * me.troops as f64;
         let coast = || self.edge(player).filter(|&t| self.on_coast(t)).collect::<Vec<_>>();
-        let levels = |k: Kind| me.levels[k as usize] as f64;
-        let cities = levels(Kind::City).max(0.0);
+        let levels = |k: Kind| me.levels[k.index()] as f64;
+        let cities = levels(Kind::CITY).max(0.0);
         let kind = if siege {
             if salt & 1 == 0 {
                 return None;
             }
-            Kind::Post
+            Kind::POST
         } else {
-            let (first_silo, coastal) = (levels(Kind::Silo) < 1.0, levels(Kind::Port) > 0.0);
+            let (first_silo, coastal) = (levels(Kind::SILO) < 1.0, levels(Kind::PORT) > 0.0);
             let wants = [
-                (Kind::Port, 0.75),
-                (Kind::Factory, if coastal { 0.34 } else { 0.75 }),
-                (Kind::Sam, if easy { 0.15 } else { 0.2 }),
-                (Kind::Silo, if first_silo { 0.4 } else { 0.2 }),
+                (Kind::PORT, 0.75),
+                (Kind::FACTORY, if coastal { 0.34 } else { 0.75 }),
+                (Kind::SAM, if easy { 0.15 } else { 0.2 }),
+                (Kind::SILO, if first_silo { 0.4 } else { 0.2 }),
             ];
             let lacking = |k: Kind, per_city: f64| {
-                levels(k) < (cities * per_city).floor().min(if k == Kind::Silo { 3.0 } else { f64::MAX })
+                levels(k) < (cities * per_city).floor().min(if k == Kind::SILO { 3.0 } else { f64::MAX })
             };
             wants
                 .into_iter()
                 .find(|&(k, n)| {
-                    lacking(k, n) && (k != Kind::Port || self.edge(player).any(|t| self.on_coast(t)))
+                    lacking(k, n) && (k != Kind::PORT || self.edge(player).any(|t| self.on_coast(t)))
                 })
-                .map_or(Kind::City, |w| w.0)
+                .map_or(Kind::CITY, |w| w.0)
         };
         if me.gold < self.price(player, kind) {
             return None;
         }
         let built: u32 = me.levels.iter().sum();
-        if built as u64 * 1500 > me.tiles && kind != Kind::Post {
+        if built as u64 * 1500 > me.tiles && kind != Kind::POST {
             let same = self.buildings.iter().filter(|b| b.kind == kind && self.owner(b.at) == player);
             if let Some(b) = same.min_by_key(|b| (b.level, b.at)) {
                 return Some(Order::Upgrade { player, at: b.at });
             }
         }
         let at = match kind {
-            Kind::Port => {
+            Kind::PORT => {
                 let coast = coast();
                 *coast.get(salt as usize % coast.len().max(1))?
             }
-            Kind::Post => {
+            Kind::POST => {
                 let by = self.attacker(player)?;
                 let front: Vec<u32> =
                     self.edge(player).filter(|&t| self.neighbors(t).any(|n| self.owner(n) == by)).collect();
@@ -322,13 +322,13 @@ impl World {
             }
             _ => self.some_tile(player, salt)?,
         };
-        if kind == Kind::Port
-            && levels(Kind::Port) > 0.0
+        if kind == Kind::PORT
+            && levels(Kind::PORT) > 0.0
             && self.warships.iter().all(|s| s.player != player)
             && self.roll(player, 9, 50) == 0
         {
             let sea = self.neighbors(at).find(|&n| self.tiles[n as usize] & tile::OCEAN != 0)?;
-            return Some(Order::Warship { player, at: sea });
+            return Some(Order::Warship { player, kind: Ship::WARSHIP, at: sea });
         }
         self.can_build(player, kind, at).is_ok().then_some(Order::Build { player, kind, at })
     }
@@ -336,7 +336,7 @@ impl World {
     /// Fires the best nuke a nation can pay for at whoever it dislikes most.
     pub(crate) fn aim(&self, player: u32) -> Option<Order> {
         let me = &self.players[player as usize];
-        if me.finished[Kind::Silo as usize] == 0 || me.gold < self.weapon_price(Weapon::Atom) {
+        if me.finished[Kind::SILO.index()] == 0 || me.gold < self.weapon_price(Weapon::ATOM) {
             return None;
         }
         let fair = |&t: &u32| t != player && self.role(t) != Role::Tribe && !self.allied(player, t);
@@ -352,12 +352,12 @@ impl World {
         let giant = || everyone().filter(fair).find(|&p| self.players[p as usize].tiles * 2 > self.land);
         let target =
             self.attacker(player).filter(fair).or(nuking.filter(fair)).or_else(hated).or_else(giant)?;
-        let weapon = if me.gold >= self.weapon_price(Weapon::Mirv) && self.roll(player, 10, 4) != 0 {
-            Weapon::Mirv
-        } else if me.gold >= self.weapon_price(Weapon::Hydrogen) {
-            Weapon::Hydrogen
+        let weapon = if me.gold >= self.weapon_price(Weapon::MIRV) && self.roll(player, 10, 4) != 0 {
+            Weapon::MIRV
+        } else if me.gold >= self.weapon_price(Weapon::HYDROGEN) {
+            Weapon::HYDROGEN
         } else {
-            Weapon::Atom
+            Weapon::ATOM
         };
         if self.spares(player, target) {
             return None;
@@ -371,10 +371,11 @@ impl World {
         // Not where the target's SAMs would stop it.
         let covered = self.difficulty != Difficulty::Easy
             && self.buildings.iter().any(|b| {
-                b.kind == Kind::Sam && self.owner(b.at) == target && self.distance(b.at, at) <= 50 * 50
+                b.kind == Kind::SAM && self.owner(b.at) == target && self.distance(b.at, at) <= 50 * 50
             });
-        let safe = !covered && self.blast_betrays(player, at, weapon.radii(), weapon.betrayal()).is_empty();
-        let mine = self.around(at, weapon.radii().1).filter(|&t| self.owner(t) == player).count();
+        let safe = !covered && self.blast_betrays(player, at, self.rules[weapon].blast).is_empty();
+        let mine =
+            self.around(at, self.rules[weapon].blast.half).filter(|&t| self.owner(t) == player).count();
         (safe && mine < 200 && self.can_nuke(player, weapon, at).is_ok()).then_some(Order::Nuke {
             player,
             weapon,

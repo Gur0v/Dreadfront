@@ -7,7 +7,7 @@ use crate::game::{Action, Game, ME};
 
 #[test]
 fn nothing_moves_until_the_player_starts() {
-    let mut game = Game::new(3, Difficulty::Easy);
+    let mut game = Game::new(crate::mods::Mods::open(None), 3, Difficulty::Easy);
     game.run(2.0);
     assert_eq!(game.world.tick, 0);
     game.press(Action::Difficulty(Difficulty::Hard));

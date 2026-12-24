@@ -1,76 +1,78 @@
-//! What the player can hold: buildings, ships and nukes.
+//! What the player can use: buildings, ships, nukes and actions.
 
-use sim::{Kind, Order, Weapon, World};
+use sim::{Kind, Order, Rules, Ship, Weapon, World};
+
+use crate::ui::paint::Icon;
 
 use super::{Game, ME};
 
-/// What the next click on the map places.
+/// What the next click on the map places, or an action that happens at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Build(Kind),
-    Warship,
+    Warship(Ship),
     Nuke(Weapon),
+    Act(u8),
 }
 
 impl Tool {
-    /// In the order of the buttons and their number keys.
+    /// Those of the base game, in the order of the buttons and their number keys.
     pub const ALL: [Self; 10] = [
-        Self::Build(Kind::City),
-        Self::Build(Kind::Factory),
-        Self::Build(Kind::Port),
-        Self::Build(Kind::Post),
-        Self::Build(Kind::Silo),
-        Self::Build(Kind::Sam),
-        Self::Warship,
-        Self::Nuke(Weapon::Atom),
-        Self::Nuke(Weapon::Hydrogen),
-        Self::Nuke(Weapon::Mirv),
+        Self::Build(Kind::CITY),
+        Self::Build(Kind::FACTORY),
+        Self::Build(Kind::PORT),
+        Self::Build(Kind::POST),
+        Self::Build(Kind::SILO),
+        Self::Build(Kind::SAM),
+        Self::Warship(Ship::WARSHIP),
+        Self::Nuke(Weapon::ATOM),
+        Self::Nuke(Weapon::HYDROGEN),
+        Self::Nuke(Weapon::MIRV),
     ];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Build(Kind::City) => "City",
-            Self::Build(Kind::Factory) => "Factory",
-            Self::Build(Kind::Port) => "Port",
-            Self::Build(Kind::Post) => "Defence post",
-            Self::Build(Kind::Silo) => "Missile silo",
-            Self::Build(Kind::Sam) => "SAM launcher",
-            Self::Warship => "Warship",
-            Self::Nuke(Weapon::Atom) => "Atom bomb",
-            Self::Nuke(Weapon::Hydrogen) => "Hydrogen bomb",
-            Self::Nuke(_) => "MIRV",
-        }
+    /// What mods add, after those.
+    pub fn added(rules: &Rules) -> Vec<Self> {
+        let new = |base: usize, all: usize| (base..all).map(|i| i as u8);
+        let base = |of: fn(Self) -> bool| Self::ALL.into_iter().filter(|&t| of(t)).count();
+        let kinds =
+            new(base(|t| matches!(t, Self::Build(_))), rules.buildings.len()).map(|i| Self::Build(Kind(i)));
+        let ships =
+            new(base(|t| matches!(t, Self::Warship(_))), rules.ships.len()).map(|i| Self::Warship(Ship(i)));
+        // The base game also has the warhead, which isn't sold.
+        let nukes = new(Weapon::WARHEAD.index() + 1, rules.nukes.len()).map(Weapon);
+        let nukes = nukes.filter(|&w| rules[w].sold).map(Self::Nuke);
+        kinds.chain(ships).chain(nukes).chain(new(0, rules.actions.len()).map(Self::Act)).collect()
     }
 
-    pub fn about(self) -> &'static str {
-        match self {
-            Self::Build(Kind::City) => "Room for 25K more troops",
-            Self::Build(Kind::Factory) => "Lays rails and sends trains that earn gold",
-            Self::Build(Kind::Port) => "Sends trade ships that earn gold",
-            Self::Build(Kind::Post) => "Makes land around it hard to take",
-            Self::Build(Kind::Silo) => "Launches nukes",
-            Self::Build(Kind::Sam) => "Shoots down nukes in range",
-            Self::Warship => "Sinks boats and captures trade ships",
-            Self::Nuke(Weapon::Atom) => "Small blast",
-            Self::Nuke(Weapon::Hydrogen) => "Huge blast",
-            Self::Nuke(_) => "Splits over one player's land",
-        }
+    /// Its name, what it does and its icon.
+    pub fn words(self, rules: &Rules) -> (&str, &str, Icon) {
+        let (name, about, icon) = match self {
+            Self::Build(kind) => (&rules[kind].name, &rules[kind].about, &rules[kind].icon),
+            Self::Warship(ship) => (&rules[ship].name, &rules[ship].about, &rules[ship].icon),
+            Self::Nuke(weapon) => (&rules[weapon].name, &rules[weapon].about, &rules[weapon].icon),
+            Self::Act(i) => {
+                let action = &rules.actions[i as usize];
+                (&action.name, &action.about, &action.icon)
+            }
+        };
+        (name, about, Icon::named(icon))
     }
 
     pub fn price(self, world: &World) -> u64 {
         match self {
             Self::Build(kind) => world.price(ME, kind),
-            Self::Warship => world.warship_price(ME),
+            Self::Warship(ship) => world.warship_price(ME, ship),
             Self::Nuke(weapon) => world.weapon_price(weapon),
+            Self::Act(action) => world.action_price(ME, action),
         }
     }
 
-    /// What has to be built before this can be used.
-    pub fn needs(self) -> Option<Kind> {
+    /// What has to be built before this can be used, if anything.
+    pub fn needs(self, world: &World) -> Option<&'static str> {
         match self {
-            Self::Build(_) => None,
-            Self::Warship => Some(Kind::Port),
-            Self::Nuke(_) => Some(Kind::Silo),
+            Self::Warship(_) if !world.has(ME, |b| b.harbor) => Some("Needs a port first"),
+            Self::Nuke(_) if !world.has(ME, |b| b.launches) => Some("Needs a missile silo first"),
+            _ => None,
         }
     }
 
@@ -81,7 +83,9 @@ impl Tool {
         match self {
             Self::Build(kind) => {
                 let mine = world.buildings.iter().filter(|b| b.kind == kind && world.owner(b.at) == ME);
-                let near = mine.filter(|b| kind != Kind::Post && world.distance(b.at, at) < 15 * 15);
+                let near = mine
+                    .filter(|b| world.rules[kind].highest_level.is_none_or(|most| b.level < most))
+                    .filter(|b| world.distance(b.at, at) < world.rules.game.building_gap.pow(2));
                 if let Some(b) = near.min_by_key(|b| world.distance(b.at, at)).filter(|_| !new) {
                     return world
                         .can_upgrade(ME, b.at)
@@ -89,10 +93,13 @@ impl Tool {
                 }
                 world.can_build(ME, kind, at).map(|site| (Order::Build { player: ME, kind, at: site }, site))
             }
-            Self::Warship => world.can_buy_warship(ME, at).map(|_| (Order::Warship { player: ME, at }, at)),
+            Self::Warship(kind) => {
+                world.can_buy_warship(ME, kind, at).map(|_| (Order::Warship { player: ME, kind, at }, at))
+            }
             Self::Nuke(weapon) => {
                 world.can_nuke(ME, weapon, at).map(|_| (Order::Nuke { player: ME, weapon, at }, at))
             }
+            Self::Act(action) => world.can_act(ME, action).map(|()| (Order::Act { player: ME, action }, at)),
         }
     }
 }

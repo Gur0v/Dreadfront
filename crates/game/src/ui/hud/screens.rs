@@ -4,7 +4,7 @@ use sim::{Difficulty, TICKS_PER_SECOND};
 
 use crate::game::{Action, ME};
 use crate::ui::look;
-use crate::ui::paint::{BLACK, INK, LEFT, OURS, RIGHT, SOFT};
+use crate::ui::paint::{BLACK, CENTER, INK, LEFT, OURS, RIGHT, SOFT};
 
 use super::{GAP, Hud, TITLE, WIDTH};
 
@@ -19,6 +19,11 @@ impl Hud<'_> {
         self.strong("Click the map to start", 16.0, right, y + 42.0, RIGHT, INK);
         self.p.front(OURS, left * s..right * s, (y + 68.0) * s, s);
         self.text("How strong the nations are", 13.0, left, y + 96.0, LEFT, SOFT);
+        let on = self.game.mods.list.iter().filter(|m| m.on && m.error.is_none()).count();
+        let label = if on == 0 { "Mods".into() } else { format!("Mods ({on} on)") };
+        let wide = self.p.width(&label, 13.0) + 16.0;
+        self.press((right - wide + 8.0, y + 84.0, wide, 24.0), INK, Action::Mods);
+        self.text(&label, 13.0, right - wide / 2.0 + 8.0, y + 96.0, CENTER, INK);
         let names = ["Easy", "Medium", "Hard", "Impossible"];
         let wide = (right - left - 3.0 * GAP) / 4.0;
         for (i, (difficulty, name)) in Difficulty::ALL.into_iter().zip(names).enumerate() {

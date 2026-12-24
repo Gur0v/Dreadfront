@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn names_differ_and_sit_on_their_land() {
         let roles = [vec![Role::Nation; 70], vec![Role::Tribe; 400]].concat();
-        let mut world = World::new(1024, 512, 4, Difficulty::Easy, &roles);
+        let mut world = World::new(sim::Rules::base(), 1024, 512, 4, Difficulty::Easy, &roles);
         (0..400).for_each(|_| world.step(&[]));
         let mut names: Vec<_> = (1..=470).map(|p| name(&world, p, 0)).collect();
         names.sort();

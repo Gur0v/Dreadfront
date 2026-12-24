@@ -3,10 +3,9 @@
 use std::rc::Rc;
 
 use crate::math::sigmoid;
-use crate::{Kind, RAIL_RADIUS, TICKS_PER_SECOND, World};
+use crate::{TICKS_PER_SECOND, World};
 
 const MIN_RAIL: u32 = 15;
-const MAX_TRACK: usize = 156;
 /// Stations this many stops apart don't need another rail.
 const CLOSE_STOPS: usize = 4;
 const SPEED: usize = 2;
@@ -65,30 +64,38 @@ impl World {
         found
     }
 
+    fn is_station(&self, at: u32) -> bool {
+        self.kind_at(at).is_some_and(|k| self.rules[k].is_station())
+    }
+
     /// Lays rails to one building near a factory that has none, and drops dead ones.
     fn lay_rails(&mut self) {
-        let tiles = &self.tiles;
-        let live = |t: u32| Kind::of(tiles[t as usize]).is_some_and(Kind::is_station);
-        self.rails.retain(|r| live(r.a) && live(r.b));
-        let factories: Vec<u32> = self
+        let mut rails = std::mem::take(&mut self.rails);
+        rails.retain(|r| self.is_station(r.a) && self.is_station(r.b));
+        self.rails = rails;
+        // Where they are and how far they reach, squared.
+        let factories: Vec<(u32, u32)> = self
             .buildings
             .iter()
-            .filter(|b| b.kind == Kind::Factory && b.done <= self.tick)
-            .map(|b| b.at)
+            .filter(|b| b.done <= self.tick)
+            .filter_map(|b| self.rules[b.kind].sends_trains.map(|r| (b.at, r.radius * r.radius)))
             .collect();
-        let reach = RAIL_RADIUS * RAIL_RADIUS;
         let stations: Vec<u32> = self
             .buildings
             .iter()
-            .filter(|b| b.kind.is_station() && b.done <= self.tick)
+            .filter(|b| self.rules[b.kind].is_station() && b.done <= self.tick)
             .map(|b| b.at)
-            .filter(|&b| factories.iter().any(|&f| self.distance(f, b) <= reach))
+            .filter(|&b| factories.iter().any(|&(f, reach)| self.distance(f, b) <= reach))
             .collect();
         if stations.is_empty() {
             return;
         }
         // One station a second is enough: tracks take time to find.
         let from = stations[(self.tick / TICKS_PER_SECOND) as usize % stations.len()];
+        let covering = factories.iter().filter(|&&(f, reach)| self.distance(f, from) <= reach);
+        let reach = covering.map(|f| f.1).max().expect("it's in reach of one");
+        // Room for a corner on the way.
+        let longest = (2 * reach).isqrt() as usize + 1;
         let mut near: Vec<(u32, u32)> = stations
             .iter()
             .map(|&s| (self.distance(from, s), s))
@@ -107,7 +114,7 @@ impl World {
             };
             let track = search.run(to, |t| self.neighbors(t).filter(land), |t| t == from);
             self.search = search;
-            if let Some(track) = track.filter(|t| t.len() < MAX_TRACK) {
+            if let Some(track) = track.filter(|t| t.len() < longest) {
                 self.rails.push(Rail { a: from, b: to, track: track.into() });
             }
         }
@@ -120,11 +127,11 @@ impl World {
             .max(0.25 * (1.0 - sigmoid(ln2 / 150.0 * (cars - 900.0))));
         for i in 0..self.buildings.len() {
             let b = &self.buildings[i];
-            if b.kind != Kind::Factory || b.next_train > self.tick {
+            if self.rules[b.kind].sends_trains.is_none() || b.next_train > self.tick {
                 continue;
             }
             let (at, owner) = (b.at, self.owner(b.at));
-            let levels = self.count(owner, Kind::Factory);
+            let levels = self.levels(owner, |b| b.sends_trains.is_some());
             let odds = (levels as f64 + 20.0) * 165.0 / 21.0 / (Self::start_up_bonus(levels) * calm);
             if !(0..b.level).any(|l| self.roll(at, 60 + l, odds as u32) == 0) {
                 continue;
@@ -133,7 +140,7 @@ impl World {
             let goals: Vec<u32> = network
                 .iter()
                 .map(|s| s.0)
-                .filter(|&s| matches!(Kind::of(self.tiles[s as usize]), Some(Kind::City | Kind::Port)))
+                .filter(|&s| s != at && self.kind_at(s).is_some_and(|k| self.rules[k].pays_trains))
                 .filter(|&s| self.owner(s) == owner || self.trades(owner, self.owner(s)))
                 .collect();
             if goals.is_empty() {
@@ -181,21 +188,20 @@ impl World {
     /// Pays for a stop; false if the train can't go on.
     fn stop(&mut self, train: &mut Train, at: u32) -> bool {
         let owner = self.owner(at);
-        match Kind::of(self.tiles[at as usize]) {
-            Some(Kind::Factory) => return true,
-            Some(Kind::City | Kind::Port) if owner != tile::NOBODY => {}
-            _ => return false,
+        let Some(kind) = self.kind_at(at) else { return false };
+        if !self.rules[kind].pays_trains {
+            return self.rules[kind].is_station();
         }
         if owner != train.player && !self.trades(owner, train.player) {
             return false;
         }
-        let full: u64 = match owner {
-            _ if owner == train.player => 10_000,
-            _ if self.allied(owner, train.player) => 35_000,
-            _ => 25_000,
+        let full = match owner {
+            _ if owner == train.player => self.rules.gold.train_at_own,
+            _ if self.allied(owner, train.player) => self.rules.gold.train_at_ally,
+            _ => self.rules.gold.train_at_other,
         };
         train.stopped += 1;
-        let gold = full.saturating_sub(5_000 * train.stopped.saturating_sub(10) as u64).max(5_000);
+        let gold = full.saturating_sub(5_000 * train.stopped.saturating_sub(10) as u64).max(full.min(5_000));
         self.earn(train.player, at, gold);
         if owner != train.player {
             self.earn(owner, at, gold);

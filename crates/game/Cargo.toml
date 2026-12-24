@@ -11,10 +11,12 @@ bytemuck.workspace = true
 parley = { version = "0.14", default-features = false, features = ["std", "bytemuck"] }
 png = "0.18"
 pollster = "0.4"
+serde.workspace = true
 shaders.workspace = true
 sim.workspace = true
 spirv-std = { version = "0.11", features = ["bytemuck"] }
 tile.workspace = true
+toml.workspace = true
 vello = "0.12"
 wgpu = { version = "30", features = ["spirv"] }
 winit = "0.30"

@@ -1,0 +1,8 @@
+# Troops are counted in tenths: 250_000 here is 25K in the game.
+[actions.reinforcements]
+name = "Reinforcements"
+about = "25K more troops right away"
+icon = "swords"
+price = 500_000
+cooldown_seconds = 60
+gives = { troops = 250_000 }

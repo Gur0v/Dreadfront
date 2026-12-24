@@ -4,6 +4,7 @@ use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
 use crate::game::{Action, Game, ME, Tool};
+use crate::mods::Mods;
 use crate::render::tests::{canvas, gpu, pixels};
 
 /// Draws a start, and a late match with everything in it.
@@ -29,7 +30,7 @@ fn draws_the_game() {
         assert!(seen.len() > 100, "{name}: only {} colors", seen.len());
         at(800, 888)
     };
-    let mut game = Game::new(7, Difficulty::Medium);
+    let mut game = Game::new(Mods::open(None), 7, Difficulty::Medium);
     game.move_to(Vec2::new(800.0, 300.0));
     shot(&mut game, "start");
 
@@ -55,7 +56,7 @@ fn draws_the_game() {
     let mut game = game.rich();
     let mine: Vec<u32> = (0..game.world.tiles.len() as u32).filter(|&t| game.world.owner(t) == ME).collect();
     for i in 0..40 {
-        let (kind, at) = (Kind::ALL[i % 6], mine[i * 7919 % mine.len()]);
+        let (kind, at) = (Kind(i as u8 % 6), mine[i * 7919 % mine.len()]);
         game.orders.push(Order::Build { player: ME, kind, at });
         game.run(0.1);
     }
@@ -64,7 +65,7 @@ fn draws_the_game() {
     let foe = (0..game.world.tiles.len() as u32)
         .find(|&t| game.world.owner(t) > ME && game.world.owner(t) < 72)
         .expect("a nation still stands");
-    game.orders.push(Order::Nuke { player: ME, weapon: Weapon::Hydrogen, at: foe });
+    game.orders.push(Order::Nuke { player: ME, weapon: Weapon::HYDROGEN, at: foe });
     game.run(1.0);
     let (x, y) = game.me().center().expect("alive");
     game.look_at(y * 2048 + x, 3.2);
@@ -72,7 +73,7 @@ fn draws_the_game() {
     game.run(0.5);
     let bar = shot(&mut game, "near");
     assert!(bar.iter().all(|c| *c < 90), "the control panel is at the bottom, not {bar:?}");
-    game.tool = Some(Tool::Nuke(Weapon::Atom));
+    game.tool = Some(Tool::Nuke(Weapon::ATOM));
     game.look_at(y * 2048 + x, 8.0);
     shot(&mut game, "close");
     game.tool = None;
@@ -116,7 +117,7 @@ fn draws_the_panels() {
     game.advance(0.0);
     game.zoom = 5.0;
     game.paint();
-    let action = Action::Pick(Tool::Build(Kind::Factory));
+    let action = Action::Pick(Tool::Build(Kind::FACTORY));
     let button = game.hits.iter().find(|h| h.1 == action).expect("a factory button").0.center();
     game.move_to(Vec2::new(button.x as f32, button.y as f32));
     shot(&mut game, "panels");

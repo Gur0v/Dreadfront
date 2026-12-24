@@ -2,7 +2,7 @@
 
 use wide::u32x8;
 
-use crate::{Event, Kind, Role, World};
+use crate::{Event, Role, World};
 
 /// The number of tiles that [`owned`] looks at.
 const LANES: usize = 16;
@@ -118,15 +118,16 @@ impl World {
             new &= !tile::FALLOUT;
             self.fallout -= 1;
         }
-        // Defence posts don't change sides.
-        let razed = player == tile::NOBODY || tile::building(old) == Kind::Post as u32 + 1;
-        if tile::building(old) != 0 && razed {
-            new = tile::with_building(new, 0);
-            self.buildings.retain(|b| b.at != at);
-            self.events.push(Event::BuildingLost { at });
-        } else if tile::building(old) != 0 {
-            // Whoever captures a building saves it from being torn down.
-            self.buildings.iter_mut().filter(|b| b.at == at).for_each(|b| b.gone = None);
+        let kind = self.kind_at(at);
+        if let Some(kind) = kind {
+            if player == tile::NOBODY || self.rules[kind].razed_when_taken {
+                new = tile::with_building(new, 0);
+                self.buildings.retain(|b| b.at != at);
+                self.events.push(Event::BuildingLost { at });
+            } else {
+                // Whoever captures a building saves it from being torn down.
+                self.buildings.iter_mut().filter(|b| b.at == at).for_each(|b| b.gone = None);
+            }
         }
         new &= !tile::GUARDED;
         if player != tile::NOBODY && old & tile::NEAR_POST != 0 {
@@ -134,8 +135,8 @@ impl World {
         }
         self.tiles[at as usize] = new;
         self.changed.push(at);
-        if razed && tile::building(old) == Kind::Post as u32 + 1 {
-            self.unguard(at);
+        if let Some(guards) = kind.and_then(|k| self.rules[k].guards) {
+            self.guard_again(at, guards.radius);
         }
         if player != tile::NOBODY {
             let p = &mut self.players[player as usize];
@@ -170,7 +171,7 @@ impl World {
             Role::Human => 0,
             _ => gold,
         };
-        self.players[winner as usize].gold += loot;
+        self.players[winner as usize].gain(loot);
         self.boats.retain(|b| b.player != loser);
         self.warships.retain(|s| s.player != loser);
         self.trade.retain(|t| t.player != loser);

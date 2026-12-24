@@ -92,6 +92,38 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// The one the rules call by this name, or a hammer.
+    pub fn named(name: &str) -> Self {
+        match name {
+            "city" => Self::City,
+            "factory" => Self::Factory,
+            "port" => Self::Port,
+            "post" => Self::Post,
+            "silo" => Self::Silo,
+            "sam" => Self::Sam,
+            "warship" => Self::Warship,
+            "atom" => Self::Atom,
+            "hydrogen" => Self::Hydrogen,
+            "mirv" => Self::Mirv,
+            "missile" => Self::Missile,
+            "swords" => Self::Swords,
+            "boat" => Self::Boat,
+            "info" => Self::Info,
+            "ally" => Self::Ally,
+            "broken" => Self::Broken,
+            "trash" => Self::Trash,
+            "cross" => Self::Cross,
+            "coin" => Self::Coin,
+            "crown" => Self::Crown,
+            "target" => Self::Target,
+            "lock" => Self::Lock,
+            "pause" => Self::Pause,
+            "play" => Self::Play,
+            "back" => Self::Back,
+            _ => Self::Build,
+        }
+    }
+
     /// Drawn within one unit of the origin, as stencils: straight edges, cut by gaps of 0.13. The
     /// pieces must not overlap, since what lies in two of them stays empty.
     fn path(self) -> &'static str {

@@ -1,6 +1,6 @@
 //! The bottom panel: troops, gold, the attack slider and what to build.
 
-use sim::{Kind, Order, TICKS_PER_SECOND};
+use sim::{Order, TICKS_PER_SECOND};
 use vello::kurbo::{BezPath, Line, Point};
 use vello::peniko::Color;
 
@@ -11,7 +11,10 @@ use crate::ui::paint::{
     troops,
 };
 
-use super::{GAP, Hud, KNOB, RADIUS, WIDTH, tool_icon};
+use super::{GAP, Hud, KNOB, RADIUS, WIDTH};
+
+/// Buttons in a row.
+const ROW: usize = 10;
 
 impl Hud<'_> {
     /// Troops at home, then those away, in a bar. Ours ends in the teeth of a front line.
@@ -44,8 +47,11 @@ impl Hud<'_> {
     /// button under the mouse with its place and middle.
     pub(super) fn control(&mut self) -> (f64, Option<(Tool, usize, f64)>) {
         let (game, me) = (self.game, self.game.me());
-        let (left, y) = ((self.w - WIDTH) / 2.0, self.h - 132.0 - GAP);
-        self.panel(left, y, WIDTH, 132.0);
+        let added = Tool::added(&game.world.rules);
+        // What mods add gets a second row.
+        let tall = if added.is_empty() { 132.0 } else { 188.0 };
+        let (left, y) = ((self.w - WIDTH) / 2.0, self.h - tall - GAP);
+        self.panel(left, y, WIDTH, tall);
         let (x, right) = (left + GAP, left + WIDTH - GAP);
         let (max, id) = (game.world.max_troops(ME), ME as usize);
 
@@ -87,13 +93,31 @@ impl Hud<'_> {
         self.p.hits.push((self.rect(grip.0, grip.1, grip.2, grip.3), Action::Slide));
 
         let mut hovered = None;
-        for (i, tool) in Tool::ALL.into_iter().enumerate() {
-            let (bx, by, size, tall) = (x + 48.0 * i as f64, y + 72.0, 44.0, 52.0);
-            let locked = tool.needs().is_some_and(|k| me.finished[k as usize] == 0);
+        let mut shown: Vec<(usize, Tool)> = Tool::ALL.into_iter().enumerate().collect();
+        if added.len() <= ROW {
+            shown.extend(added.into_iter().enumerate().map(|(i, tool)| (ROW + i, tool)));
+        } else {
+            // The last button turns the page.
+            let pages: Vec<_> = added.chunks(ROW - 1).collect();
+            let page = pages[game.shelf % pages.len()];
+            shown.extend(page.iter().enumerate().map(|(i, &tool)| (ROW + i, tool)));
+            let (bx, by) = (x + 48.0 * (ROW - 1) as f64, y + 128.0);
+            self.block(bx, by, 44.0, 52.0, RAISED);
+            self.press((bx, by, 44.0, 52.0), INK, Action::MoreTools);
+            self.icon(Icon::Play, bx + 22.0, by + 26.0, 7.0, SOFT);
+        }
+        for (i, tool) in shown {
+            let (bx, by) = (x + 48.0 * (i % ROW) as f64, y + 72.0 + 56.0 * (i / ROW) as f64);
+            let (size, tall) = (44.0, 52.0);
+            let locked = tool.needs(&game.world).is_some();
+            let wait = match tool {
+                Tool::Act(action) => game.world.action_cooldown(ME, action).div_ceil(TICKS_PER_SECOND),
+                _ => 0,
+            };
             let poor = me.gold < tool.price(&game.world);
             let fade = if locked {
                 0.35
-            } else if poor {
+            } else if poor || wait > 0 {
                 0.55
             } else {
                 1.0
@@ -105,20 +129,26 @@ impl Hud<'_> {
                 hovered = Some((tool, i, bx + size / 2.0));
             }
             let (ink, quiet) = if picked { (PANEL, PANEL) } else { (INK.with_alpha(fade), MUTED) };
-            self.icon(tool_icon(tool), bx + 22.0, by + 26.0, 10.0, ink);
-            self.text(&((i + 1) % 10).to_string(), 11.0, bx + 5.0, by + 9.0, LEFT, quiet);
+            self.icon(tool.words(&game.world.rules).2, bx + 22.0, by + 26.0, 10.0, ink);
+            if i < ROW {
+                self.text(&((i + 1) % 10).to_string(), 11.0, bx + 5.0, by + 9.0, LEFT, quiet);
+            }
             let owned = match tool {
-                Tool::Build(kind) => me.levels[kind as usize],
-                Tool::Warship => game.world.warships.iter().filter(|s| s.player == ME).count() as u32,
-                Tool::Nuke(_) => 0,
+                Tool::Build(kind) => me.levels[kind.index()],
+                Tool::Warship(kind) => {
+                    let ships = game.world.warships.iter();
+                    ships.filter(|s| s.player == ME && s.kind == kind).count() as u32
+                }
+                Tool::Nuke(_) | Tool::Act(_) => 0,
             };
             if locked {
                 self.icon(Icon::Lock, bx + 22.0, by + 43.0, 5.0, MUTED);
             } else {
-                let price = short(tool.price(&game.world));
+                // Until it can be bought again, how long that takes.
+                let price = if wait > 0 { format!("{wait}s") } else { short(tool.price(&game.world)) };
                 let ink = if picked {
                     PANEL
-                } else if poor {
+                } else if poor || wait > 0 {
                     MUTED
                 } else {
                     SOFT
@@ -135,21 +165,21 @@ impl Hud<'_> {
 
     /// What a build button does and costs, above the bottom panel.
     pub(super) fn tip(&mut self, tool: Tool, key: usize, x: f64, bottom: f64) {
-        let needs = tool.needs().filter(|k| self.game.me().finished[*k as usize] == 0);
-        let about = match needs {
-            Some(Kind::Port) => "Needs a port first",
-            Some(_) => "Needs a missile silo first",
-            None => tool.about(),
-        };
-        let name = self.p.width(tool.name(), 14.0);
+        let world = &self.game.world;
+        let (title, about, _) = tool.words(&world.rules);
+        let about = tool.needs(world).unwrap_or(about);
+        let about = &self.cut(about, 13.0, self.w - 24.0 - 2.0 * GAP);
+        let name = self.p.width(title, 14.0);
         let wide = self.p.width(about, 13.0).max(name + 28.0) + 24.0;
-        let (x, top) = ((x - wide / 2.0).clamp(GAP, self.w - wide - GAP), bottom - 80.0 - GAP);
+        let (x, top) = ((x - wide / 2.0).min(self.w - wide - GAP).max(GAP), bottom - 80.0 - GAP);
         self.panel(x, top, wide, 80.0);
-        self.strong(tool.name(), 14.0, x + 12.0, top + 18.0, LEFT, INK);
+        self.strong(title, 14.0, x + 12.0, top + 18.0, LEFT, INK);
         // The key to press, as a keycap.
-        self.block(x + 20.0 + name, top + 8.0, 20.0, 20.0, RAISED);
-        self.frame(x + 20.0 + name, top + 8.0, 20.0, 20.0, INK.with_alpha(0.16));
-        self.text(&((key + 1) % 10).to_string(), 12.0, x + 30.0 + name, top + 18.0, CENTER, SOFT);
+        if key < ROW {
+            self.block(x + 20.0 + name, top + 8.0, 20.0, 20.0, RAISED);
+            self.frame(x + 20.0 + name, top + 8.0, 20.0, 20.0, INK.with_alpha(0.16));
+            self.text(&((key + 1) % 10).to_string(), 12.0, x + 30.0 + name, top + 18.0, CENTER, SOFT);
+        }
         self.text(about, 13.0, x + 12.0, top + 40.0, LEFT, SOFT);
         let price = tool.price(&self.game.world);
         let ink = if self.game.me().gold < price { HOSTILE } else { GOLD };
@@ -205,7 +235,12 @@ impl Hud<'_> {
         }
         // Whoever attacks you comes first.
         rows.sort_by_key(|r| r.color != HOSTILE);
-        let most = if self.h < 700.0 { 4 } else { 8 };
+        let most = match self.h {
+            // A second row of buttons leaves less room below the leaderboard.
+            _ if bottom < 400.0 => 2,
+            h if h < 700.0 => 4,
+            _ => 8,
+        };
         if rows.len() > most {
             let text = format!("and {} more", rows.len() - most + 1);
             rows.truncate(most - 1);

@@ -44,7 +44,7 @@ fn ports_trade_and_warships_steal() {
     assert!(w.trade.is_empty());
 
     w.step(&[
-        Order::Warship { player: 1, at: at(125, 60) },
+        Order::Warship { player: 1, kind: Ship::WARSHIP, at: at(125, 60) },
         Order::Boat { player: 2, to: at(95, 30), troops: 5_000 },
     ]);
     let mut hunted = None;
@@ -60,7 +60,7 @@ fn ports_trade_and_warships_steal() {
 #[test]
 fn warships_fire_one_shell_at_each_boat() {
     let mut w = cold_war();
-    w.buy_warship(1, at(125, 60));
+    w.buy_warship(1, Ship::WARSHIP, at(125, 60));
     w.warships[0].at = at(125, 60);
     for id in 900..902 {
         let path = vec![at(145, id - 840); 60];
@@ -85,7 +85,7 @@ fn warships_fire_one_shell_at_each_boat() {
 fn warships_split_up_to_chase_trade_ships() {
     let mut w = cold_war();
     for y in [60, 62] {
-        w.buy_warship(1, at(125, y));
+        w.buy_warship(1, Ship::WARSHIP, at(125, y));
     }
     w.warships[0].at = at(110, 60);
     w.warships[1].at = at(118, 60);
@@ -117,12 +117,12 @@ fn warships_split_up_to_chase_trade_ships() {
 #[test]
 fn a_damaged_warship_patrols_on_once_its_last_port_is_gone() {
     let mut w = cold_war();
-    w.step(&[Order::Warship { player: 1, at: at(125, 60) }]);
+    w.step(&[Order::Warship { player: 1, kind: Ship::WARSHIP, at: at(125, 60) }]);
     w.warships[0].health = 100.0;
     run(&mut w, 1);
     assert!(w.warships[0].docking);
     let ports: Vec<u32> =
-        w.buildings.iter().filter(|b| b.kind == Kind::Port && w.owner(b.at) == 1).map(|b| b.at).collect();
+        w.buildings.iter().filter(|b| b.kind == Kind::PORT && w.owner(b.at) == 1).map(|b| b.at).collect();
     ports.into_iter().for_each(|p| w.take(p, 2));
     run(&mut w, 1);
     assert!(!w.warships[0].docking);
@@ -130,7 +130,7 @@ fn a_damaged_warship_patrols_on_once_its_last_port_is_gone() {
 
 #[test]
 fn ships_find_the_way_the_slow_search_does() {
-    let mut w = World::new(512, 256, 3, Difficulty::Easy, &[]);
+    let mut w = World::new(Rules::base(), 512, 256, 3, Difficulty::Easy, &[]);
     let ocean: Vec<u32> = (0..512 * 256).filter(|&t| w.tiles[t as usize] & tile::OCEAN != 0).collect();
     for i in 0..60 {
         let spot = |salt| ocean[map::hash(i, salt, 0) as usize % ocean.len()];

@@ -63,8 +63,8 @@ impl Game {
                 self.floats.push(Float { at, text, born: self.now, battle: false });
             }
             Event::Launched { by, weapon, at } if self.world.owner(at) == ME && by != ME => {
-                let what = if weapon == Weapon::Atom { "an atom bomb" } else { "a huge nuke" };
-                self.write(HOSTILE, format!("{} launched {what} at you", name(by)));
+                let text = format!("{} launched {} at you", name(by), self.world.rules[weapon].warning);
+                self.write(HOSTILE, text);
             }
             Event::Blast { weapon, at } => {
                 self.blasts.push(Blast { at: self.middle_of(at), weapon: Some(weapon), born: self.now });
