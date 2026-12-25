@@ -79,6 +79,32 @@ draws everything else on top as vector shapes.
 
 Anything you can click gets noted down as it's drawn, so clicks always land on what you see.
 
+## Warships
+
+Everyone's warships act the same, whether a person or the computer owns them. Each tick, `command` in `navy.rs` decides
+two things for a ship: what to shoot at, and where to sail.
+
+It shoots at the first of these in sight:
+
+1. A boat headed for its owner's land, the one that lands first. One shell sinks a boat, so nobody fires at one that
+   already has a shell on the way, or that would land before the shell does.
+2. The warship the fleet can take out soonest, counting the shells on their way. Shells never miss and most ships see
+   equally far, so sinking ships one by one is what weakens the other side fastest.
+3. Any other enemy boat.
+
+With no warship to fight in sight, it may sail somewhere, and keeps shooting meanwhile:
+
+1. To a boat headed for its owner's land that no other ship stops, even when it's damaged. Boats don't shoot back.
+2. To a fight of the fleet that it would win.
+3. To where it can cut a trade ship off.
+
+A fleet's strength is its health times its firepower. Ships only stay in a fight if theirs is `CLEAR_WIN` times the
+other side's, and fall back to a port otherwise. That costs little, because they shoot on the way.
+
+They stay near their post, which is where they were sent. For fights that's `patrol` in the rules, and for boats and trade
+ships `LEASH`. A longer `LEASH` stops more landings, but takes ships further from where the player wants them. For
+fights, going further lost more ships in tests.
+
 ## The AI
 
 Computer players see the same world as you and act only through orders. The planner scans its borders once per decision,

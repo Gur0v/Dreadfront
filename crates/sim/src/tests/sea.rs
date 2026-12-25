@@ -193,6 +193,81 @@ fn warships_cut_trade_ships_off() {
     assert_eq!(w.warships[0].prey, None, "it's in port before anyone gets there");
 }
 
+/// A boat of player 2 on its way to player 1's coast at the given height.
+fn landing(w: &mut World, y: u32, from: u32) -> u32 {
+    let id = w.id();
+    let path = (99..=from).map(|x| at(x, y)).collect();
+    w.boats.push(Boat { id, player: 2, troops: 5_000, home: false, path });
+    id
+}
+
+#[test]
+fn warships_catch_trade_ships_while_they_reload() {
+    let mut w = cold_war();
+    station(&mut w, 1, &[(110, 60)]);
+    let path: Vec<u32> = (100..149).rev().map(|x| at(x, 20)).collect();
+    w.trade = vec![TradeShip {
+        id: 900,
+        player: 2,
+        to: at(130, 5),
+        path: path.into(),
+        step: 0,
+        sailed: 30,
+        captured: false,
+    }];
+    let boat = landing(&mut w, 100, 148);
+    w.warships[0].loaded = w.tick + 5;
+    w.tick += 1;
+    w.move_warships();
+    assert_eq!((w.warships[0].prey, w.warships[0].errand), (Some(boat), Some(900)));
+}
+
+#[test]
+fn a_fight_comes_before_boats_headed_elsewhere() {
+    let mut w = cold_war();
+    station(&mut w, 1, &[(110, 60)]);
+    station(&mut w, 2, &[(140, 60)]);
+    let boat = landing(&mut w, 100, 148);
+    let target = |w: &mut World| {
+        w.shells.clear();
+        w.warships[0].loaded = w.tick;
+        w.tick += 1;
+        w.move_warships();
+        w.warships[0].prey
+    };
+    assert_eq!(target(&mut w), Some(boat), "it's headed for the player's own land");
+    w.boats[0].home = true;
+    assert_eq!(target(&mut w), Some(w.warships[1].id));
+}
+
+#[test]
+fn warships_defend_the_coast_but_stay_near_their_post() {
+    // One island on the left, and far more sea to the right than a warship watches.
+    let wide = 700;
+    let land = |x, y| (10..60).contains(&x) && (10..190).contains(&y);
+    let tiles = (0..wide * 200).map(|t| tile::new(if land(t % wide, t / wide) { 110 } else { 50 }));
+    let mut w = World::on(Rules::base(), wide, tiles.collect(), &[Role::Human; 2]);
+    let spot = |x, y| y * wide + x;
+    (10..190).for_each(|y| (10..60).for_each(|x| w.take(spot(x, y), 1)));
+    w.players[1].gold = 100_000_000;
+    w.build(1, Kind::PORT, spot(59, 100));
+    w.buildings[0].done = 0;
+    w.tick = 100;
+    let goes = |w: &mut World, post: u32, health: f64| {
+        w.warships.clear();
+        w.buy_warship(1, Ship::WARSHIP, post);
+        (w.warships[0].at, w.warships[0].health) = (post, health);
+        let path = (59..=360).map(|x| spot(x, 20)).collect();
+        w.boats = vec![Boat { id: 900, player: 2, troops: 5_000, home: false, path }];
+        w.tick += 1;
+        w.move_warships();
+        w.warships[0].errand == Some(900)
+    };
+    assert!(goes(&mut w, spot(250, 190), 1000.0));
+    assert!(goes(&mut w, spot(250, 190), 500.0), "before it goes for repairs");
+    assert!(!goes(&mut w, spot(650, 190), 1000.0), "that would take it too far from its post");
+}
+
 #[test]
 fn a_damaged_warship_patrols_on_once_its_last_port_is_gone() {
     let mut w = cold_war();

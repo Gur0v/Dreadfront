@@ -164,7 +164,7 @@ speed = 2
 | `damage` | What a shot does. Up to half more by chance | 0 to 1 billion |
 | `reload_seconds` | Time between shots | 0.1 to 3600 |
 | `sight` | How far it sees others | 1 to 500 |
-| `patrol` | How far it strays from where you sent it | 1 to 500 |
+| `patrol` | How far it strays from where you sent it, also for a fight. It goes up to 100 tiles to stop a boat or catch a trade ship, and any distance for repairs | 1 to 500 |
 | `speed` | Tiles in a tenth of a second, a whole number. It's twice as fast in a chase | 1 to 10 |
 | `captures` | Whether it takes trade ships | `false` by default |
 
