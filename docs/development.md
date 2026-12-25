@@ -73,22 +73,67 @@ setting, check it on maps you didn't tune it on.
 
 ## Training the AI
 
-This trains the nations' network for 600 minutes on 11 threads, in the folder `brains`. It starts from the shipped
-`brain.bin`, and carries on where it left off if you run it again:
+Nations think with a small neural network, and `crates/sim/examples/train.rs` trains it by having it play itself. It runs
+on the processor only, so a graphics card doesn't help. All it needs is [Rust](https://rustup.rs) and this repository.
+It has only been tried on Linux.
+
+**This is experimental.** Training runs have made the network worse instead of better, so check the scores as
+described below before believing in one.
+
+### Running it
+
+Run this from the root of the repository. The last three words are a folder to work in, how many minutes to run and how
+many threads to use:
 
 ```bash
-cargo run --release -p sim --example train play brains 600 11
+cargo run --release -p sim --example train play brains 600 22
 ```
 
-Every 60 rounds it plays the shipped network and a few strategies that are easy to fall for, on maps it doesn't train
-on, and keeps the best one in `brains/best.bin`. To compare that with another network over 24 maps, or to see what
-nations waste:
+Leave a thread or two free if you want to use the computer meanwhile. On Linux, put `nice -n 19` in front. A round
+plays six matches per thread, so more threads mean more matches in each round rather than shorter rounds.
+
+It starts from the network the game ships with. Stop it whenever you like. The same command carries on from the last
+finished round, with any number of threads.
+
+### Reading the output
+
+Each round prints a line with the share of the land the network holds against each kind of opponent, where 50 is even.
+These are noisy. What counts is the `GAUNTLET` line every 60 rounds, played on maps it doesn't train on:
+
+```text
+GAUNTLET 59: shipped 52.0% (±3.4), Spam 90.0% (±4.0), ...
+```
+
+`shipped` is the score against the network in the game. It should reach 50 and keep rising. If it's far below 50, or
+falls from one gauntlet to the next, the run has gone wrong: stop it, delete the folder and try other settings. The
+network doesn't change before round 30, so scores until then tell you nothing.
+
+### Sharing a network
+
+`brains/brain.bin` is the latest network and `brains/best.bin` the best one any gauntlet has seen. Each is a small file
+that only works with the same version of the code, so say which commit you trained on. To check one, play it against
+the shipped network over 40 maps, here on 22 threads:
 
 ```bash
-cargo run --release -p sim --example train test brains 24 11 0 other/brain.bin
-cargo run --release -p sim --example train stats brains 16 11
+mkdir check && cp brains/best.bin check/brain.bin
+cargo run --release -p sim --example train test check 40 22 0 crates/sim/src/ai/brain.bin
 ```
 
-`test` and `gauntlet` use `brains/brain.bin`. To ship a network, copy it to `crates/sim/src/ai/brain.bin`, then check the
-difficulties against each other with `arena`. `RATE` sets the learning rate, `UNSURE` how much war, money and talk moves
-get explored, and `TARGET` names a network to train against alone, to find what beats it.
+To ship it, copy it to `crates/sim/src/ai/brain.bin`, run the [tests](#tests), and check the difficulties against each
+other with `arena`.
+
+### Settings
+
+These are environment variables:
+
+| Variable | What it sets | Default |
+|---|---|---|
+| `RATE` | How fast the network changes | `1e-4` |
+| `UNSURE` | How much to reward trying different war, money and diplomacy moves | `0.004,0.004,0.008` |
+| `TARGET` | A network file to train against alone, to find what beats it | |
+
+To see what nations waste, such as gold they never spend:
+
+```bash
+cargo run --release -p sim --example train stats brains 16 22
+```

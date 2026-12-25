@@ -702,7 +702,7 @@ fn main() {
             let target = std::env::var("TARGET")
                 .ok()
                 .map(|f| Brain::read(&std::fs::read(f).expect("a brain")).expect("a brain"));
-            let knobs = std::env::var("UNSURE").unwrap_or_else(|_| "0.015,0.012,0.02".into());
+            let knobs = std::env::var("UNSURE").unwrap_or_else(|_| "0.004,0.004,0.008".into());
             let rate = std::env::var("RATE").map_or(1e-4, |r| r.parse().expect("a number"));
             let mut knobs = knobs.split(',').map(|x| x.parse::<f32>().expect("a number"));
             let unsure = [0; 3].map(|_| knobs.next().expect("three numbers"));
@@ -775,8 +775,8 @@ fn main() {
                 let (mut lessons, mut goals) = judge(&learners[3].net, steps);
                 let sure = train_judge(&mut learners[3], &mut goals, threads, &mut dice);
                 let mut report = String::new();
-                // The judge has to know a little before anyone listens to it.
-                if round >= 4 {
+                // The judge has to know the game before anyone listens to it, or the network drifts.
+                if round >= 30 {
                     let pass = Pass { rounds: 3, batch: 2048, rate, unsure };
                     report = train(&mut learners, &mut lessons, &pass, threads, &mut dice);
                 }
