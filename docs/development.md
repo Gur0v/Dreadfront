@@ -8,7 +8,10 @@ and a pinned nightly for the shaders in `crates/shaders`.
 Each rust-gpu release works with exactly one nightly. When you update rust-gpu, change the nightly in
 `crates/shaders/rust-toolchain.toml` too.
 
-On Linux, sound needs the ALSA headers: `libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on Fedora.
+With [Nix](https://nixos.org), `nix develop` opens a shell with everything on Linux: rustup, the libraries, and the
+tools for the checks.
+
+Without Nix, sound on Linux needs the ALSA headers: `libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on Fedora.
 
 After a change to `kit` or to King of the Hill, run `mods/king-of-the-hill/build.sh` and commit the new `code.wasm`.
 
