@@ -136,9 +136,11 @@ impl World {
                 orders.push(Order::Ally { player, with: rival });
             }
         }
-        if let Some(nuke) = self.aim(player) {
-            orders.push(nuke);
+        let (nukes, saving) = self.sink(player);
+        if nukes.is_empty() && !saving {
+            orders.extend(self.aim(player));
         }
+        orders.extend(nukes);
         if let Some((target, troops)) = self.pick_fight(player, &rivals)
             && troops > 0
         {
@@ -262,6 +264,9 @@ impl World {
 
     /// What a nation spends its gold on.
     fn invest(&self, player: u32) -> Option<Order> {
+        if self.sink(player).1 {
+            return None;
+        }
         let me = &self.players[player as usize];
         let salt = self.roll(player, 8, 1 << 30);
         let marching: f64 = self.attacks.iter().filter(|a| a.target == player).map(|a| a.troops).sum();

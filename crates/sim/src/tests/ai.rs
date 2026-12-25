@@ -254,3 +254,82 @@ fn nobody_can_tell_humans_from_nations() {
         assert_eq!(human, nation, "seed {seed}");
     }
 }
+
+/// Player 1 has a silo, and player 2 keeps this many warships between the islands.
+fn fleet(ships: u32) -> World {
+    let mut w = cold_war();
+    for i in 0..ships {
+        w.give_warship(2, Ship::WARSHIP, at(118 + i % 5 * 3, 40 + i / 5 * 3));
+    }
+    w.players[1].gold = 20_000_000;
+    w
+}
+
+#[test]
+fn nations_bomb_fleets_off_their_coast() {
+    let sink = |w: &World| w.sink(1).0;
+    assert!(sink(&fleet(1)).is_empty(), "a bomb costs more");
+    let mut w = fleet(8);
+    let nukes = sink(&w);
+    assert!(matches!(nukes[..], [Order::Nuke { player: 1, weapon: Weapon::ATOM, .. }]), "{nukes:?}");
+    nukes.into_iter().for_each(|n| w.apply(n));
+    assert!(sink(&w).is_empty(), "one is on its way");
+    let mut lost = 0;
+    for _ in 0..60 {
+        w.step(&[]);
+        lost = lost.max(8 - w.warships.iter().filter(|s| s.player == 2).count());
+    }
+    assert!(lost >= 3, "it only sank {lost}");
+
+    let mut w = fleet(8);
+    w.players[1].gold = 500_000;
+    assert_eq!(w.sink(1), (vec![], true), "it saves up");
+    w.set_allied(1, 2, true);
+    assert_eq!(w.sink(1), (vec![], false), "not on friends");
+
+    let mut w = fleet(8);
+    (0..8).for_each(|i| _ = w.give_warship(1, Ship::WARSHIP, at(118 + i, 42)));
+    assert!(sink(&w).is_empty(), "not on its own ships");
+}
+
+#[test]
+fn a_fleet_makes_nations_want_a_silo() {
+    for (ships, wants) in [(0, false), (6, true)] {
+        let mut w = fleet(ships);
+        w.players[1].skill = Difficulty::Impossible;
+        w.raze(|b| b.kind == Kind::SILO);
+        (0..3).for_each(|i| _ = w.give_building(1, Kind::CITY, at(30 + 20 * i, 30)));
+        w.count_buildings();
+        let order = w.develop(1, &w.scene(1));
+        let silo = matches!(order, Some(Order::Build { kind: Kind::SILO, .. }));
+        assert_eq!(silo, wants, "{order:?}");
+    }
+}
+
+/// Someone puts all their gold into warships, against nations that earn half as much.
+#[test]
+fn endless_warships_do_not_pay() {
+    for skill in Difficulty::ALL {
+        let mut w = islands([Role::Nation, Role::Human]);
+        fill(&mut w, 1, 10..100, 10..118);
+        fill(&mut w, 2, 150..240, 10..118);
+        w.players[1].skill = skill;
+        w.players[1].gold = 10_000_000;
+        w.give_building(1, Kind::SILO, at(40, 60));
+        w.give_building(1, Kind::CITY, at(60, 60));
+        w.give_building(1, Kind::PORT, at(99, 60));
+        let mut bought = 0;
+        for i in 0..1500 {
+            w.players[1].troops = w.max_troops(1);
+            w.players[2].troops = w.max_troops(2);
+            // A warship costs a million.
+            w.give_gold(1, 10_000);
+            if i % 50 == 0 {
+                bought += w.give_warship(2, Ship::WARSHIP, at(125, 60)) as usize;
+            }
+            w.step(&[]);
+        }
+        let left = w.warships.iter().filter(|s| s.player == 2).count();
+        assert!(left * 2 < bought, "{skill:?}: {left} of {bought} are left");
+    }
+}

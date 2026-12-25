@@ -112,6 +112,9 @@ it in time goes to stop them, even a damaged one.
 They stay near where you posted them: about 50 tiles for a fight, and 100 to stop a boat or catch a trade ship. Only for
 repairs do they go further. A new order comes first: they shoot on the way, but don't turn around.
 
+Nukes sink every ship in their blast. Nations with a missile silo bomb warships that stand close together off their
+coast, once those are worth clearly more than the bombs, so spread your fleet out.
+
 Warships can earn up to three chevrons. Sinking a warship is worth one, and so are ten boats or 25 captured trade ships.
 Each chevron adds 20% health and damage.
 
