@@ -1,11 +1,14 @@
 //! Runs the WebAssembly in mods. It can only reach the match through the functions below, gets so
 //! much work done in a tick, and does the same on every machine.
 
+use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use sim::{Difficulty, Event, Kind, Line, Order, Role, Rules, Script, Ship, Stat, Weapon, World};
 use wasmi::errors::ErrorKind;
 use wasmi::{
-    Caller, Config, Engine, Error, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
-    TrapCode, WasmParams,
+    CallHook, Caller, Config, Engine, Error, Instance, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder, TrapCode, WasmParams, WasmResults,
 };
 
 const MOST_MEMORY: usize = 64 * 1024 * 1024;
@@ -13,7 +16,12 @@ const MOST_MEMORY: usize = 64 * 1024 * 1024;
 const FUEL: u64 = 5_000_000;
 /// The same before the match begins.
 const START_FUEL: u64 = 100_000_000;
+/// How often it can call the game for the fuel of a tick. A call takes much longer than any
+/// instruction.
+const MOST_CALLS: u64 = 100_000;
 const MOST_TEXT: u32 = 1000;
+/// Lines it can log in a tick. A terminal or a log file takes no more.
+const MOST_LOGGED: u32 = 20;
 
 /// A mod's code, checked and ready to run.
 #[derive(Clone)]
@@ -28,6 +36,9 @@ struct Host {
     /// Of the panel it's writing.
     lines: Vec<Line>,
     rolls: u32,
+    /// Calls to the game that are left in this tick.
+    calls: u64,
+    logged: u32,
 }
 
 struct Running {
@@ -46,10 +57,10 @@ impl Code {
         let code = Self(module);
         let running = code.run("it")?;
         let has = |name| running.instance.get_func(&running.store, name).is_some();
-        if ["start", "tick", "event", "press"].into_iter().any(has) {
+        if ["start", "tick", "event", "press", "order"].into_iter().any(has) {
             Ok(code)
         } else {
-            Err("it has none of the functions `start`, `tick`, `event` and `press`".into())
+            Err("it has none of the functions `start`, `tick`, `event`, `press` and `order`".into())
         }
     }
 
@@ -59,11 +70,30 @@ impl Code {
     }
 
     fn run(&self, name: &str) -> Result<Running, String> {
-        let limits = StoreLimitsBuilder::new().memory_size(MOST_MEMORY).table_elements(100_000).memories(1);
+        guarded(|| self.start(name))?
+    }
+
+    fn start(&self, name: &str) -> Result<Running, String> {
+        let limits = StoreLimitsBuilder::new().memory_size(MOST_MEMORY).memories(1);
+        let limits = limits.table_elements(100_000).tables(4);
         let nowhere = World::on_map(Rules::base(), 32, vec![0; 32 * 32], 0, Difficulty::Easy, &[]);
-        let host = Host { world: nowhere, memory: None, limits: limits.build(), lines: Vec::new(), rolls: 0 };
+        let host = Host {
+            world: nowhere,
+            memory: None,
+            limits: limits.build(),
+            lines: Vec::new(),
+            rolls: 0,
+            calls: calls_for(START_FUEL),
+            logged: 0,
+        };
         let mut store = Store::new(self.0.engine(), host);
         store.limiter(|host| &mut host.limits);
+        store.call_hook(|host, hook| {
+            if matches!(hook, CallHook::CallingHost) {
+                host.calls = host.calls.checked_sub(1).ok_or(TrapCode::OutOfFuel)?;
+            }
+            Ok(())
+        });
         store.set_fuel(START_FUEL).map_err(|e| why(&e))?;
         let mut linker = Linker::new(self.0.engine());
         link(&mut linker).map_err(|e| why(&e))?;
@@ -71,6 +101,15 @@ impl Code {
         store.data_mut().memory = instance.get_memory(&store, "memory");
         Ok(Running { name: name.into(), store, instance, fueled: 0 })
     }
+}
+
+const fn calls_for(fuel: u64) -> u64 {
+    fuel / FUEL * MOST_CALLS
+}
+
+/// Turns a crash of the game itself into an error. Whatever code finds to ask for, the match goes on.
+fn guarded<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(run)).map_err(|_| "it made the game stumble".into())
 }
 
 /// What went wrong, for players and whoever wrote the mod.
@@ -85,23 +124,33 @@ fn why(error: &Error) -> String {
 }
 
 impl Running {
+    fn has(&self, name: &str) -> bool {
+        self.instance.get_func(&self.store, name).is_some()
+    }
+
     /// Calls one of its functions, if it has that one.
-    fn call<P: WasmParams>(&mut self, world: &mut World, name: &str, params: P) -> Result<(), String> {
-        let Some(function) = self.instance.get_func(&self.store, name) else { return Ok(()) };
+    fn call<P: WasmParams, R: WasmResults>(
+        &mut self,
+        world: &mut World,
+        name: &str,
+        params: P,
+    ) -> Result<Option<R>, String> {
+        let Some(function) = self.instance.get_func(&self.store, name) else { return Ok(None) };
         let function = function
-            .typed::<P, ()>(&self.store)
+            .typed::<P, R>(&self.store)
             .map_err(|_| format!("its function `{name}` doesn't take or give what it should"))?;
         if self.fueled != world.tick {
             self.fueled = world.tick;
-            self.store.data_mut().rolls = 0;
             let fuel = if world.tick == 1 { START_FUEL } else { FUEL };
+            let host = self.store.data_mut();
+            (host.rolls, host.calls, host.logged) = (0, calls_for(fuel), 0);
             self.store.set_fuel(fuel).map_err(|e| why(&e))?;
         }
         std::mem::swap(world, &mut self.store.data_mut().world);
-        let ran = function.call(&mut self.store, params);
+        let ran = guarded(|| function.call(&mut self.store, params));
         // Also after a crash: the match goes on.
         std::mem::swap(world, &mut self.store.data_mut().world);
-        ran.map_err(|e| why(&e))
+        ran?.map(Some).map_err(|e| why(&e))
     }
 }
 
@@ -111,21 +160,43 @@ impl Script for Running {
     }
 
     fn start(&mut self, world: &mut World) -> Result<(), String> {
-        self.call(world, "start", ())
+        self.call::<_, ()>(world, "start", ()).map(drop)
+    }
+
+    fn orders(&mut self, world: &mut World, orders: &mut Vec<Order>) -> Result<(), String> {
+        if !self.has("order") {
+            return Ok(());
+        }
+        let mut allowed = Vec::new();
+        for &order in &*orders {
+            let numbers = numbers(order);
+            // Starting and pressing buttons are always fine.
+            let fine = match numbers {
+                Some((what, player, [a, b, c])) => {
+                    self.call::<_, i32>(world, "order", (what, player, a, b, c))? != Some(0)
+                }
+                None => true,
+            };
+            if fine {
+                allowed.push(order);
+            }
+        }
+        *orders = allowed;
+        Ok(())
     }
 
     fn press(&mut self, world: &mut World, player: u32, button: u32) -> Result<(), String> {
-        self.call(world, "press", (player, button))
+        self.call::<_, ()>(world, "press", (player, button)).map(drop)
     }
 
     fn tick(&mut self, world: &mut World, events: &[Event]) -> Result<(), String> {
-        if self.instance.get_func(&self.store, "event").is_some() {
-            for (when, by, target, at) in events.iter().filter_map(|e| world.sides(e)).collect::<Vec<_>>() {
-                let at = at.map_or(-1, |at| at as i32);
-                self.call(world, "event", (when as i32, by, target, at))?;
+        if self.has("event") {
+            for h in events.iter().filter_map(|e| world.happened(e)).collect::<Vec<_>>() {
+                let at = h.at.map_or(-1, |at| at as i32);
+                self.call::<_, ()>(world, "event", (h.when as i32, h.by, h.target, at, h.what as i64))?;
             }
         }
-        self.call(world, "tick", ())
+        self.call::<_, ()>(world, "tick", ()).map(drop)
     }
 }
 
@@ -243,6 +314,32 @@ fn order(what: u32, player: u32, a: i64, b: i64, c: i64) -> Option<Order> {
     })
 }
 
+/// The reverse of [`order`], for those that code can turn down.
+fn numbers(order: Order) -> Option<(u32, u32, [i64; 3])> {
+    let n = i64::from;
+    let big = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+    Some(match order {
+        Order::Attack { player, target, troops } => (0, player, [n(target), big(troops), 0]),
+        Order::Retreat { player, target } => (1, player, [n(target), 0, 0]),
+        Order::Boat { player, to, troops } => (2, player, [n(to), big(troops), 0]),
+        Order::Recall { player, boat } => (3, player, [n(boat), 0, 0]),
+        Order::Build { player, kind, at } => (4, player, [kind.0.into(), n(at), 0]),
+        Order::Upgrade { player, at } => (5, player, [n(at), 0, 0]),
+        Order::Demolish { player, at } => (6, player, [n(at), 0, 0]),
+        Order::Nuke { player, weapon, at } => (7, player, [weapon.0.into(), n(at), 0]),
+        Order::Warship { player, kind, at } => (8, player, [kind.0.into(), n(at), 0]),
+        Order::MoveWarship { player, ship, at } => (9, player, [n(ship), n(at), 0]),
+        Order::Ally { player, with } => (10, player, [n(with), 0, 0]),
+        Order::Refuse { player, from } => (11, player, [n(from), 0, 0]),
+        Order::Betray { player, ally } => (12, player, [n(ally), 0, 0]),
+        Order::Give { player, to, troops, gold } => (13, player, [n(to), big(troops), big(gold)]),
+        Order::Embargo { player, on, stop } => (14, player, [n(on), stop.into(), 0]),
+        Order::Target { player, who } => (15, player, [n(who), 0, 0]),
+        Order::Act { player, action, at } => (16, player, [action.into(), n(at), 0]),
+        Order::Spawn { .. } | Order::Press { .. } => return None,
+    })
+}
+
 const NAMES: &str = "game";
 
 fn link(to: &mut Linker<Host>) -> Result<(), Error> {
@@ -276,6 +373,14 @@ fn link(to: &mut Linker<Host>) -> Result<(), Error> {
         about_thing(&game.data().world, list, i, what)
     })?;
     to.func_wrap(NAMES, "allied", |game: Game, a: u32, b: u32| game.data().world.allied(a, b) as u32)?;
+    to.func_wrap(NAMES, "touches", |mut game: Game, a: u32, b: u32| {
+        // It may have to look along all of the player's land.
+        let world = &game.data().world;
+        let land = world.players.get(a as usize).map_or(0, |p| p.tiles);
+        let known = land > 0 && a != tile::NOBODY;
+        charge(&mut game, 1000 + land)?;
+        Ok::<_, Error>((known && game.data().world.touches(a, b)) as u32)
+    })?;
     to.func_wrap(NAMES, "find", |mut game: Game, list: u32, at: u32, len: u32| {
         let name = text(&mut game, at, len)?;
         let ids = &game.data().world.rules.ids;
@@ -313,6 +418,23 @@ fn link(to: &mut Linker<Host>) -> Result<(), Error> {
         charge(&mut game, 50_000)?;
         let kind = Kind(u8::try_from(kind).unwrap_or(u8::MAX));
         Ok::<_, Error>(game.data_mut().world.give_building(player, kind, at) as u32)
+    })?;
+    to.func_wrap(NAMES, "remove_building", |mut game: Game, at: u32| {
+        // As with `hand_over`.
+        let world = &game.data().world;
+        let guards = world.building(at).and_then(|b| world.rules[b.kind].guards);
+        let around = guards.map_or(0, |g| 4 * g.radius as u64 * g.radius as u64);
+        charge(&mut game, 5000 + around)?;
+        Ok::<_, Error>(game.data_mut().world.remove_building(at) as u32)
+    })?;
+    to.func_wrap(NAMES, "give_warship", |mut game: Game, player: u32, kind: u32, at: u32| {
+        charge(&mut game, 10_000)?;
+        let kind = Ship(u8::try_from(kind).unwrap_or(u8::MAX));
+        Ok::<_, Error>(game.data_mut().world.give_warship(player, kind, at) as u32)
+    })?;
+    to.func_wrap(NAMES, "set_allied", |mut game: Game, a: u32, b: u32, allied: u32| {
+        charge(&mut game, 5000)?;
+        Ok::<_, Error>(game.data_mut().world.set_allied(a, b, allied != 0) as u32)
     })?;
     to.func_wrap(NAMES, "strike", |mut game: Game, by: u32, weapon: u32, at: u32| {
         charge(&mut game, 200_000)?;
@@ -398,7 +520,12 @@ fn link(to: &mut Linker<Host>) -> Result<(), Error> {
     to.func_wrap(NAMES, "log", |mut game: Game, at: u32, len: u32| {
         // Terminals obey control characters.
         let text = text(&mut game, at, len)?.replace(|c: char| c.is_control() && c != '\n', "");
-        eprintln!("{text}");
+        let host = game.data_mut();
+        host.logged += 1;
+        if host.logged <= MOST_LOGGED {
+            // There may be no terminal, which is fine.
+            let _ = writeln!(std::io::stderr(), "{text}");
+        }
         Ok::<_, Error>(())
     })?;
     Ok(())
@@ -429,6 +556,8 @@ mod tests {
             "\"say\" (func $say (param i32 i32 i32))",
             "\"panel_button\" (func $button (param i32 i32 i32))",
             "\"panel_show\" (func $show (param i32 i32 i32))",
+            "\"count\" (func $count (param i32) (result i32))",
+            "\"log\" (func $log (param i32 i32))",
         ];
         let imports = imports.map(|i| format!("(import \"game\" {i})")).concat();
         Code::read(
@@ -474,6 +603,7 @@ mod tests {
             ("(loop $l (br $l))", "it took too long"),
             ("(unreachable)", "it crashed"),
             ("(call $say (i32.const 0) (i32.const 65530) (i32.const 100))", "outside its memory"),
+            ("(loop $l (drop (call $count (i32.const 0))) (br $l))", "it took too long"),
             ("(loop $l (drop (call $hand (i32.const 5000) (i32.const 1))) (br $l))", "it took too long"),
         ] {
             let mut world = play(&format!("(func (export \"tick\") {body})"));
@@ -489,6 +619,46 @@ mod tests {
     }
 
     #[test]
+    fn code_turns_orders_down_and_hears_what_happened() {
+        // No attacks, and whoever bought or built something gets as much gold as its number and 5.
+        let mut world = play(
+            "(func (export \"order\") (param i32 i32 i64 i64 i64) (result i32) (local.get 0))
+             (func (export \"event\") (param i32 i32 i32 i32 i64)
+                (if (i32.eq (local.get 0) (i32.const 8))
+                    (then (call $gold (local.get 1) (i64.add (local.get 4) (i64.const 5))))))",
+        );
+        let home = world.players[1].home;
+        world.give_troops(1, 1_000_000);
+        let attack = Order::Attack { player: 1, target: tile::NOBODY, troops: 1000 };
+        world.attacks.clear();
+        world.step(&[attack]);
+        assert!(world.scripts[0].is_some(), "{:?}", world.messages);
+        assert!(world.attacks.iter().all(|a| a.player != 1 || (a.troops - 1000.0).abs() > 1.0));
+        world.give_gold(1, 10_000_000);
+        let price = world.price(1, Kind::FACTORY);
+        let gold = world.players[1].gold;
+        world.step(&[Order::Build { player: 1, kind: Kind::FACTORY, at: home }]);
+        let paid = gold - price;
+        let got = world.players[1].gold - paid;
+        assert!((7..5000).contains(&got), "{got}, {:?}", world.messages);
+    }
+
+    #[test]
+    fn orders_survive_the_way_to_code_and_back() {
+        for what in 0..17 {
+            let there = order(what, 3, 4, 1, 1).unwrap();
+            let (same, player, [a, b, c]) = numbers(there).unwrap();
+            assert_eq!((same, order(same, player, a, b, c)), (what, Some(there)));
+        }
+        assert_eq!(order(17, 3, 4, 1, 1), None);
+    }
+
+    #[test]
+    fn a_crash_of_the_game_is_an_error() {
+        assert!(guarded(|| panic!("on purpose")).is_err_and(|e: String| e.contains("stumble")));
+    }
+
+    #[test]
     fn code_that_cannot_run_says_why() {
         for (functions, said) in [
             ("", "none of the functions"),
@@ -498,6 +668,8 @@ mod tests {
             let error = code(functions).err().expect(functions);
             assert!(error.contains(said), "{error}");
         }
+        let tables = "(table 100000 funcref)".repeat(5);
+        assert!(code(&format!("{tables} (func (export \"tick\"))")).is_err());
         assert!(Code::read(b"(module (memory (export \"memory\") 2000) (func (export \"tick\")))").is_err());
     }
 }

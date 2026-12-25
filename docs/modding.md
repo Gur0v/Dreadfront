@@ -39,7 +39,8 @@ If two mods change the same setting, the lower one in the list wins, and the lis
 upper one won't do everything it promises. The arrows change the order.
 
 If a mod doesn't work, the list says why, and the game plays without it. Some mods build on another one. They show an
-error until both are on and the other one is above.
+error until both are on and the other one is above. If yours does, name the other's folder in `mod.toml`, as in
+`needs = ["archipelago"]`, so that the list can say what's missing.
 
 To use another folder, start the game with `DREADFRONT_MODS` set to it. On Linux the game also follows `$XDG_DATA_HOME`.
 
@@ -194,6 +195,18 @@ seconds = 60
 does = [{ gold = "tiles * 4" }]
 ```
 
+An effect can be for more than one player, depend on something, or happen only sometimes:
+
+```toml
+[events.betrayed]
+when = "betrayal"
+does = [
+    { to = "others", say = "{self} can't be trusted" },
+    { to = "target", troops = "most / 20", if = "troops < most / 2" },
+    { gold = "-gold / 4", chance = 0.5 },
+]
+```
+
 See [what an effect can do](modding-reference.md#effects) and [what an event can wait for](modding-reference.md#events).
 
 ## Change the looks and sounds
@@ -235,8 +248,8 @@ nations = 40
 ## Write code
 
 For what the text files can't do, a mod can have a [WebAssembly](https://webassembly.org) file called `code.wasm`. It can
-read the whole match and change it, show panels with buttons, and end the match with a winner. It can't reach the
-player's files or the internet.
+read the whole match and change it, turn down what people order, show panels with buttons, and end the match with a
+winner. It can't reach the player's files or the internet.
 
 In Rust, use the [`kit`](../kit/src/lib.rs) from this repository. This mod gives everyone gold once a minute and shows a
 panel with a button:
@@ -301,7 +314,8 @@ native mods are for people who build the game themselves:
 3. Implement [`sim::Script`](../crates/sim/src/script.rs) and run `build.sh`.
 4. Copy the folder to your mods folder.
 
-A native mod that crashes is turned off like any other, but one that never ends freezes the game.
+A native mod that crashes is turned off like any other, but one that never ends freezes the game. If the game ends while
+it loads a native mod, that mod is off the next time, and the game asks again before it turns it on.
 
 ## Example mods
 

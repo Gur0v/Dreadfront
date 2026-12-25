@@ -99,21 +99,32 @@ impl World {
             return;
         }
         if self.requests.iter().any(|r| r.from == with && r.to == player) {
-            self.requests.retain(|r| pair(r.from, r.to) != pair(player, with));
-            let alliance = Alliance { ends: self.tick + ALLIANCE_TICKS, extend: [false; 2] };
-            self.alliances.insert(pair(player, with), alliance);
-            self.embargoes.remove(&(player, with));
-            self.embargoes.remove(&(with, player));
-            // Nukes already on their way between the two are called off.
-            let tiles = &self.tiles;
-            self.nukes.retain(|n| pair(n.player, tile::owner(tiles[n.to as usize])) != pair(player, with));
-            self.think_of(player, with, 100.0);
-            self.think_of(with, player, 100.0);
-            self.events.push(Event::Allied { a: player, b: with });
+            self.unite(player, with);
         } else {
             self.asked.insert((player, with), self.tick);
             self.requests.push(Request { from: player, to: with, expires: self.tick + REQUEST_TICKS });
             self.events.push(Event::Asked { from: player, to: with });
+        }
+    }
+
+    pub(crate) fn unite(&mut self, player: u32, with: u32) {
+        self.requests.retain(|r| pair(r.from, r.to) != pair(player, with));
+        let alliance = Alliance { ends: self.tick + ALLIANCE_TICKS, extend: [false; 2] };
+        self.alliances.insert(pair(player, with), alliance);
+        self.embargoes.remove(&(player, with));
+        self.embargoes.remove(&(with, player));
+        // Nukes already on their way between the two are called off.
+        let tiles = &self.tiles;
+        self.nukes.retain(|n| pair(n.player, tile::owner(tiles[n.to as usize])) != pair(player, with));
+        self.think_of(player, with, 100.0);
+        self.think_of(with, player, 100.0);
+        self.events.push(Event::Allied { a: player, b: with });
+    }
+
+    /// Ends an alliance as if its time were up.
+    pub(crate) fn part(&mut self, a: u32, b: u32) {
+        if self.alliances.remove(&pair(a, b)).is_some() {
+            self.events.push(Event::Expired { a, b });
         }
     }
 

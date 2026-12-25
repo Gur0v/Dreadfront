@@ -17,10 +17,12 @@ pub enum Var {
     Most,
     Gold,
     Distance,
+    Land,
+    Time,
 }
 
 impl Var {
-    const ALL: [(&'static str, Self); 9] = [
+    const ALL: [(&'static str, Self); 11] = [
         ("owned", Self::Owned),
         ("launched", Self::Launched),
         ("used", Self::Used),
@@ -30,8 +32,14 @@ impl Var {
         ("most", Self::Most),
         ("gold", Self::Gold),
         ("distance", Self::Distance),
+        ("land", Self::Land),
+        ("time", Self::Time),
     ];
 }
+
+/// `<=` and `>=` as one sign.
+const AT_MOST: u8 = b'[';
+const AT_LEAST: u8 = b']';
 
 #[derive(Clone, Debug)]
 enum Expr {
@@ -80,8 +88,9 @@ impl Formula {
             return Err("a formula is longer than 300 letters".into());
         }
         let mut parser = Parser { text, at: 0, depth: 0 };
-        let expr =
-            parser.sum().and_then(|e| if parser.peek().is_none() { Ok(e) } else { Err(parser.unexpected()) });
+        let expr = parser
+            .comparison()
+            .and_then(|e| if parser.peek().is_none() { Ok(e) } else { Err(parser.unexpected()) });
         expr.map(Self).map_err(|why| format!("{why} in the formula `{text}`"))
     }
 
@@ -128,11 +137,15 @@ impl Expr {
             }
             Self::Two(sign, a, b) => {
                 let (a, b) = (a.eval(vars), b.eval(vars));
-                match sign {
+                match *sign {
                     b'+' => a + b,
                     b'-' => a - b,
                     b'*' => a * b,
                     b'/' => a / b,
+                    b'<' => (a < b) as u8 as f64,
+                    b'>' => (a > b) as u8 as f64,
+                    AT_MOST => (a <= b) as u8 as f64,
+                    AT_LEAST => (a >= b) as u8 as f64,
                     // Its bits differ between machines, and `math::pow` reads them.
                     _ if a.is_nan() || b.is_nan() => f64::NAN,
                     // Exact for whole powers, which `math::pow` isn't.
@@ -195,6 +208,20 @@ impl Parser<'_> {
         self.eat(&[sign]).map(drop).ok_or_else(|| format!("missing `{}`", sign as char))
     }
 
+    /// 1 if it's true, else 0.
+    fn comparison(&mut self) -> Result<Expr, String> {
+        let left = self.sum()?;
+        let Some(sign) = self.eat(b"<>") else { return Ok(left) };
+        let or_equal = self.text.as_bytes().get(self.at) == Some(&b'=');
+        self.at += or_equal as usize;
+        let sign = match (sign, or_equal) {
+            (b'<', true) => AT_MOST,
+            (_, true) => AT_LEAST,
+            _ => sign,
+        };
+        Ok(Expr::Two(sign, Box::new(left), Box::new(self.sum()?)))
+    }
+
     fn sum(&mut self) -> Result<Expr, String> {
         let mut left = self.product()?;
         let mut terms = 0;
@@ -244,7 +271,7 @@ impl Parser<'_> {
         match self.peek() {
             Some(b'(') => {
                 self.at += 1;
-                let inner = self.sum()?;
+                let inner = self.comparison()?;
                 self.expect(b')')?;
                 Ok(inner)
             }
@@ -258,13 +285,13 @@ impl Parser<'_> {
                     let var = Var::ALL.iter().find(|v| v.0 == name).map(|v| Expr::Var(v.1));
                     return var.ok_or_else(|| format!("unknown name `{name}`"));
                 }
-                let first = Box::new(self.sum()?);
+                let first = Box::new(self.comparison()?);
                 let expr = match &*name {
                     "floor" => Expr::Floor(first),
                     "exp" => Expr::Exp(first),
                     "min" | "max" => {
                         self.expect(b',')?;
-                        let second = Box::new(self.sum()?);
+                        let second = Box::new(self.comparison()?);
                         if name == "min" { Expr::Min(first, second) } else { Expr::Max(first, second) }
                     }
                     _ => return Err(format!("unknown function `{name}`")),
@@ -299,6 +326,9 @@ mod tests {
             ("0 / 0", 0.0),
             ("(0 / 0) ^ 0.5", 0.0),
             ("1 / 0 - 1 / 0", 0.0),
+            ("1 + 1 >= owned", 1.0),
+            ("owned < 2", 0.0),
+            ("(owned <= 2) * (3 > 2) * 5", 5.0),
         ] {
             assert_eq!(formula(text).unwrap().eval(&vars), value, "{text}");
         }
@@ -312,6 +342,8 @@ mod tests {
             ("1 +", "missing at the end"),
             ("(1", "missing `)`"),
             ("1 2", "unexpected `2`"),
+            ("1 < 2 < 3", "unexpected `<`"),
+            ("1 < = 2", "unexpected `=`"),
             ("silver * 2", "unknown name `silver`"),
             ("sin(1)", "unknown function `sin`"),
             ("1.2.3", "isn't a number"),

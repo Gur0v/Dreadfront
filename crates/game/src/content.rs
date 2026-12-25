@@ -17,6 +17,10 @@ use vello::peniko::Fill;
 use crate::code::Code;
 
 const MOST_ICON_BYTES: usize = 64 * 1024;
+/// Lines and curves of an icon. It can be on the map hundreds of times.
+const MOST_ICON_PARTS: usize = 5000;
+/// Groups inside each other. Many more don't fit on the stack.
+const MOST_ICON_DEPTH: u32 = 50;
 /// A minute of stereo.
 const MOST_SAMPLES: usize = 2 * 48_000 * 60;
 /// Of all the sounds of a mod.
@@ -199,11 +203,11 @@ fn icon(bytes: &[u8]) -> Result<Shape, String> {
     if text.contains("<!ENTITY") {
         return Err("icons can't have entities".into());
     }
+    let options = usvg::Options { max_depth: MOST_ICON_DEPTH, ..Default::default() };
     let mut resolvers = usvg::Resolvers::default();
     resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
     resolvers.image_href.resolve_data = Box::new(|_, _, _, _| None);
-    let tree =
-        usvg::Tree::from_str(text, &usvg::Options::default(), &resolvers).map_err(|e| e.to_string())?;
+    let tree = usvg::Tree::from_str(text, &options, &resolvers).map_err(|e| e.to_string())?;
     let (w, h) = (tree.size().width() as f64, tree.size().height() as f64);
     let fit = Affine::scale(2.0 / w.max(h)) * Affine::translate((-w / 2.0, -h / 2.0));
     let mut shape = Vec::new();
@@ -246,7 +250,15 @@ fn icon(bytes: &[u8]) -> Result<Shape, String> {
             _ => {}
         }
     }
-    if shape.is_empty() { Err("it has no shapes".into()) } else { Ok(shape) }
+    if shape.is_empty() {
+        Err("it has no shapes".into())
+    } else if shape.iter().map(|s| s.0.elements().len()).sum::<usize>() > MOST_ICON_PARTS {
+        Err(format!("it has more than {MOST_ICON_PARTS} lines and curves, counting both sides of strokes"))
+    } else if shape.iter().any(|s| !s.0.is_finite()) {
+        Err("its numbers are too large".into())
+    } else {
+        Ok(shape)
+    }
 }
 
 fn outline(data: &usvg::tiny_skia_path::Path) -> BezPath {
@@ -272,7 +284,12 @@ fn sound(bytes: &[u8]) -> Result<SamplesBuffer, String> {
     let bytes: Arc<[u8]> = bytes.into();
     let sound = rodio::Decoder::new(Cursor::new(bytes)).map_err(|_| "it isn't a WAV sound")?;
     let (channels, rate) = (sound.channels(), sound.sample_rate());
-    let samples: Vec<_> = sound.take(MOST_SAMPLES + 1).collect();
+    if channels.get() > 2 || !(4000..=192_000).contains(&rate.get()) {
+        return Err("sounds need one or two channels and 4,000 to 192,000 samples a second".into());
+    }
+    // Files can have numbers far too loud for any ear, or none at all.
+    let safe = |s: f32| if s.is_nan() { 0.0 } else { s.clamp(-1.0, 1.0) };
+    let samples: Vec<_> = sound.take(MOST_SAMPLES + 1).map(safe).collect();
     if samples.len() > MOST_SAMPLES {
         return Err("sounds can take a minute".into());
     }
@@ -336,6 +353,42 @@ mod tests {
         ] {
             assert!(icon(bad.as_bytes()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn icons_that_would_stall_or_crash_the_game_are_refused() {
+        let svg = |inner: &str| {
+            format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>{inner}</svg>")
+        };
+        let points = "0 0 6 4 3 1 ".repeat(3000);
+        let nested = move |n| svg(&format!("{}<path d='M0 0H1V1'/>{}", "<g>".repeat(n), "</g>".repeat(n)));
+        // As much stack as the main thread has on Windows.
+        let check = move || {
+            assert!(icon(nested(20).as_bytes()).is_ok());
+            assert!(icon(nested(8000).as_bytes()).is_err());
+            let many = icon(svg(&format!("<path stroke='#000' d='M{points}'/>")).as_bytes());
+            assert!(many.unwrap_err().contains("more than 5000"));
+        };
+        std::thread::Builder::new().stack_size(1 << 20).spawn(check).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn sounds_are_never_too_loud_or_endless() {
+        let wav = |rate: u32, value: f32| {
+            let mut wav = b"RIFF".to_vec();
+            wav.extend((36u32 + 1600).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x03\0\x01\0");
+            wav.extend(rate.to_le_bytes());
+            wav.extend((4 * rate).to_le_bytes());
+            wav.extend(b"\x04\0\x20\0data");
+            wav.extend(1600u32.to_le_bytes());
+            (0..400).for_each(|_| wav.extend(value.to_le_bytes()));
+            sound(&wav)
+        };
+        for (value, heard) in [(1e30, 1.0), (f32::NAN, 0.0), (-0.5, -0.5)] {
+            assert!(wav(8000, value).unwrap().all(|s| (s - heard).abs() < 1e-6));
+        }
+        assert!(wav(1, 0.0).unwrap_err().contains("samples a second"));
     }
 
     #[test]

@@ -22,12 +22,16 @@ mod raw {
         pub safe fn count(list: u32) -> u32;
         pub safe fn thing(list: u32, i: u32, what: u32) -> i64;
         pub safe fn allied(a: u32, b: u32) -> u32;
+        pub safe fn touches(a: u32, b: u32) -> u32;
         pub fn find(list: u32, name: *const u8, len: usize) -> i32;
         pub safe fn random(sides: u32) -> u32;
         pub safe fn give_troops(player: u32, troops: i64);
         pub safe fn give_gold(player: u32, gold: i64);
         pub safe fn boost(player: u32, stat: u32, times: f64, seconds: f64);
         pub safe fn give_building(player: u32, kind: u32, at: u32) -> u32;
+        pub safe fn remove_building(at: u32) -> u32;
+        pub safe fn give_warship(player: u32, kind: u32, at: u32) -> u32;
+        pub safe fn set_allied(a: u32, b: u32, allied: u32) -> u32;
         pub safe fn strike(by: u32, weapon: u32, at: u32) -> u32;
         pub safe fn hand_over(at: u32, player: u32) -> u32;
         pub safe fn order(what: u32, player: u32, a: i64, b: i64, c: i64);
@@ -59,8 +63,12 @@ pub trait Mod: Default {
     fn start(&mut self) {}
     /// Ten times a second.
     fn tick(&mut self) {}
-    /// After something happened: who did it, to whom ([`NOBODY`] if there is no one), and where.
-    fn event(&mut self, what: When, by: u32, target: u32, at: Option<u32>) {}
+    /// After something happened.
+    fn event(&mut self, event: Event) {}
+    /// A person gave an order, and it's about to be carried out. `false` turns it down.
+    fn order(&mut self, player: u32, order: Order) -> bool {
+        true
+    }
     /// A player pressed one of the mod's buttons.
     fn press(&mut self, player: u32, button: u32) {}
 }
@@ -73,8 +81,8 @@ macro_rules! play {
             static MOD: std::cell::RefCell<$mod> = std::cell::RefCell::default();
         }
 
-        fn run(run: impl FnOnce(&mut $mod)) {
-            MOD.with_borrow_mut(run);
+        fn run<T>(run: impl FnOnce(&mut $mod) -> T) -> T {
+            MOD.with_borrow_mut(run)
         }
 
         #[unsafe(no_mangle)]
@@ -89,10 +97,17 @@ macro_rules! play {
         }
 
         #[unsafe(no_mangle)]
-        extern "C" fn event(what: u32, by: u32, target: u32, at: i32) {
-            if let Some(what) = $crate::When::from_number(what) {
-                run(|m| $crate::Mod::event(m, what, by, target, u32::try_from(at).ok()));
+        extern "C" fn event(when: u32, by: u32, target: u32, at: i32, what: i64) {
+            if let Some(when) = $crate::When::from_number(when) {
+                let (at, what) = (u32::try_from(at).ok(), what as u64);
+                run(|m| $crate::Mod::event(m, $crate::Event { when, by, target, at, what }));
             }
+        }
+
+        #[unsafe(no_mangle)]
+        extern "C" fn order(what: u32, player: u32, a: i64, b: i64, c: i64) -> i32 {
+            let order = $crate::Order::from_numbers(what, a, b, c);
+            order.is_none_or(|order| run(|m| $crate::Mod::order(m, player, order))) as i32
         }
 
         #[unsafe(no_mangle)]
@@ -105,6 +120,19 @@ macro_rules! play {
 /// Writes why the mod crashed to the terminal the game was started from.
 pub fn log_crashes() {
     std::panic::set_hook(Box::new(|crash| log(&crash.to_string())));
+}
+
+/// Something that happened in the match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub when: When,
+    /// Who did it, and to whom. [`NOBODY`] if there is no one.
+    pub by: u32,
+    pub target: u32,
+    pub at: Option<u32>,
+    /// The number of the building, nuke or action, the troops of an attack, or the gold of a
+    /// conquest.
+    pub what: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +150,10 @@ pub enum When {
     Alliance,
     Betrayal,
     Gift,
+    /// Someone bought an action from `rules.toml`. With an empty `does`, the code decides what it
+    /// does.
+    Action,
+    AllianceEnded,
 }
 
 impl When {
@@ -140,6 +172,8 @@ impl When {
             Alliance,
             Betrayal,
             Gift,
+            Action,
+            AllianceEnded,
         ];
         all.into_iter().find(|w| *w as u32 == n)
     }
@@ -226,6 +260,11 @@ pub fn tiles(from: u32, to: &mut [u32]) {
 
 pub fn allied(a: u32, b: u32) -> bool {
     raw::allied(a, b) != 0
+}
+
+/// Whether a player's land borders on someone else's, or on free land with [`NOBODY`].
+pub fn touches(player: u32, other: u32) -> bool {
+    raw::touches(player, other) != 0
 }
 
 /// From 0 up to `sides`. Everyone in the match gets the same.
@@ -328,6 +367,21 @@ pub fn give_building(player: u32, building: u32, at: u32) -> bool {
     raw::give_building(player, building, at) != 0
 }
 
+/// Takes a building off the map. Whether there was one.
+pub fn remove_building(at: u32) -> bool {
+    raw::remove_building(at) != 0
+}
+
+/// Puts a warship on open water for free. Whether that was possible.
+pub fn give_warship(player: u32, ship: u32, at: u32) -> bool {
+    raw::give_warship(player, ship, at) != 0
+}
+
+/// Makes two players allies or ends that, without anyone being a traitor. Whether it changed.
+pub fn set_allied(a: u32, b: u32, allied: bool) -> bool {
+    raw::set_allied(a, b, allied.into()) != 0
+}
+
 /// Sets a nuke off on a tile at once. At most 20 in a tick.
 pub fn strike(by: u32, nuke: u32, at: u32) -> bool {
     raw::strike(by, nuke, at) != 0
@@ -363,6 +417,34 @@ pub enum Order {
     Embargo { on: u32, stop: bool },
     Target { who: u32 },
     Act { action: u32, at: u32 },
+}
+
+impl Order {
+    /// What the numbers of an order mean, as [`order`] writes them.
+    pub fn from_numbers(what: u32, a: i64, b: i64, c: i64) -> Option<Self> {
+        let n = |n: i64| n as u32;
+        let big = |n: i64| n as u64;
+        Some(match what {
+            0 => Self::Attack { target: n(a), troops: big(b) },
+            1 => Self::Retreat { target: n(a) },
+            2 => Self::Boat { to: n(a), troops: big(b) },
+            3 => Self::Recall { boat: n(a) },
+            4 => Self::Build { building: n(a), at: n(b) },
+            5 => Self::Upgrade { at: n(a) },
+            6 => Self::Demolish { at: n(a) },
+            7 => Self::Nuke { nuke: n(a), at: n(b) },
+            8 => Self::Warship { ship: n(a), at: n(b) },
+            9 => Self::MoveWarship { ship: n(a), at: n(b) },
+            10 => Self::Ally { with: n(a) },
+            11 => Self::Refuse { from: n(a) },
+            12 => Self::Betray { ally: n(a) },
+            13 => Self::Give { to: n(a), troops: big(b), gold: big(c) },
+            14 => Self::Embargo { on: n(a), stop: b != 0 },
+            15 => Self::Target { who: n(a) },
+            16 => Self::Act { action: n(a), at: n(b) },
+            _ => return None,
+        })
+    }
 }
 
 pub fn order(player: u32, order: Order) {

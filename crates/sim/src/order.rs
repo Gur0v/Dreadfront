@@ -149,11 +149,13 @@ pub enum Event {
     },
     /// Razed by whoever took the land or launched the nuke.
     BuildingLost {
+        kind: Kind,
         at: u32,
         by: u32,
         of: u32,
     },
     BuildingTaken {
+        kind: Kind,
         at: u32,
         by: u32,
         of: u32,
@@ -189,6 +191,12 @@ pub enum Event {
         to: u32,
         troops: u64,
         gold: u64,
+    },
+    /// Someone bought an action, and where they aimed it.
+    Acted {
+        by: u32,
+        action: u8,
+        at: Option<u32>,
     },
     Targeted {
         by: u32,

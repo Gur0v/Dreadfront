@@ -60,6 +60,10 @@ pub struct World {
     pub sounds: Vec<(u32, String)>,
     /// Blasts that effects set off this tick.
     pub(crate) strikes: u32,
+    /// Players that effects for several at once reached this tick,
+    pub(crate) shared: u32,
+    /// and the effects left to chance.
+    pub(crate) dice: u32,
     /// When each pair last asked for an alliance.
     pub(crate) asked: BTreeMap<(u32, u32), u32>,
     /// How many of each kind of nuke have been fired.
@@ -163,6 +167,8 @@ impl World {
             messages: Vec::new(),
             sounds: Vec::new(),
             strikes: 0,
+            shared: 0,
+            dice: 0,
             asked: BTreeMap::new(),
             launched: vec![0; rules.nukes.len()],
             ids: 0,
@@ -216,10 +222,14 @@ impl World {
             if self.players[player].alive() {
                 let troops = self.grown(player);
                 let pay = self.difficulty.pick(self.rules.role(self.players[player].role).gold_per_second);
-                let pay = (pay as f64 * self.boosted(player as u32, Stat::Income)) as u64;
+                let earning = self.rules.buildings.iter().zip(&self.players[player].finished);
+                let earned: f64 = earning.map(|(b, &n)| b.gold_per_second as f64 * n as f64).sum();
+                let pay = (pay as f64 + earned) * self.boosted(player as u32, Stat::Income);
+                let pay = pay.min(MOST as f64) as u64;
                 // What doesn't divide by ten is spread over the second.
-                let paid = |ticks: u32| pay * ticks as u64 / TICKS_PER_SECOND as u64;
-                let income = paid(self.tick) - paid(self.tick - 1);
+                let second = TICKS_PER_SECOND as u64;
+                let rest = |ticks: u32| pay % second * ticks as u64 / second;
+                let income = pay / second + rest(self.tick) - rest(self.tick - 1);
                 self.players[player].troops = troops;
                 self.players[player].gain(income);
             }

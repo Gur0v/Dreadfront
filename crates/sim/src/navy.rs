@@ -395,6 +395,11 @@ impl World {
         let Ok(port) = self.can_buy_warship(player, kind, at) else { return };
         let Some(dock) = self.dock(port) else { return };
         self.players[player as usize].gold -= self.warship_price(player, kind);
+        self.add_warship(player, kind, dock, at);
+    }
+
+    /// Puts a new warship at `dock`, to patrol around `at`.
+    pub(crate) fn add_warship(&mut self, player: u32, kind: Ship, dock: u32, at: u32) {
         let id = self.id();
         self.warships.push(Warship {
             id,

@@ -26,8 +26,8 @@ mod world;
 pub use combat::Attack;
 pub use diplomacy::{ALLIANCE_TICKS, Alliance, RENEW_TICKS, Request};
 pub use effects::{
-    Aim, Boost, BoostRules, Effect, EventRules, Line, MOST_LINES, MarkRules, Marker, Message, Panel, Stat,
-    When, Whom,
+    Aim, Boost, BoostRules, Effect, EventRules, Happened, Line, MOST_LINES, MarkRules, Marker, Message,
+    Panel, Stat, When, Whom,
 };
 pub use map::paint as paint_map;
 pub use navy::{Boat, Shell, TradeShip, Warship};

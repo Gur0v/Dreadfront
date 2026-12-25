@@ -201,6 +201,9 @@ pub struct BuildingRules {
     /// Each level is room for this many more troops.
     #[serde(default)]
     pub holds_troops: u64,
+    /// Each level earns its owner this much.
+    #[serde(default)]
+    pub gold_per_second: u64,
     /// Stands on a coast, trades with other harbors, and is where warships come from.
     #[serde(default)]
     pub harbor: bool,
@@ -626,6 +629,11 @@ impl Rules {
                 effect.resolve(&kinds, &weapons).map_err(|why| format!("{id}: {why}"))?;
             }
         }
+        let ids = Ids { buildings: kinds, ships: ship_keys, nukes: weapons, actions: action_keys };
+        for (e, id) in events.iter_mut().zip(&event_keys) {
+            e.resolve(&ids).map_err(|why| format!("events.{id}: {why}"))?;
+        }
+        let Ids { buildings: kinds, ships: ship_keys, nukes: weapons, actions: action_keys } = &ids;
         const REST: [&str; 6] = ["match", "map", "troops", "gold", "players", "terrain"];
         if let Some(unknown) = table.keys().find(|k| !REST.contains(&k.as_str())) {
             let known =
@@ -656,25 +664,25 @@ impl Rules {
             n.split = Some(Split { into: Weapon(into as u8), count: s.count, spread: s.spread, gap: s.gap });
         }
         rules.check()?;
-        for (b, id) in rules.buildings.iter().zip(&kinds) {
+        for (b, id) in rules.buildings.iter().zip(kinds) {
             b.check().map_err(|why| format!("buildings.{id}: {why}"))?;
         }
         for i in rules.buildings.iter_mut().filter_map(|b| b.intercepts.as_mut()) {
             i.ranges = (0..50).map(|level| i.range(level)).collect();
         }
-        for (s, id) in rules.ships.iter().zip(&ship_keys) {
+        for (s, id) in rules.ships.iter().zip(ship_keys) {
             s.check().map_err(|why| format!("ships.{id}: {why}"))?;
         }
-        for (n, id) in rules.nukes.iter().zip(&weapons) {
+        for (n, id) in rules.nukes.iter().zip(weapons) {
             n.check(&rules.nukes).map_err(|why| format!("nukes.{id}: {why}"))?;
         }
-        for (a, id) in rules.actions.iter().zip(&action_keys) {
+        for (a, id) in rules.actions.iter().zip(action_keys) {
             a.check().map_err(|why| format!("actions.{id}: {why}"))?;
         }
         for (e, id) in rules.events.iter().zip(&event_keys) {
             e.check().map_err(|why| format!("events.{id}: {why}"))?;
         }
-        rules.ids = Ids { buildings: kinds, ships: ship_keys, nukes: weapons, actions: action_keys };
+        rules.ids = ids;
         Ok(rules)
     }
 
@@ -729,6 +737,7 @@ impl BuildingRules {
         within(self.build_seconds, 0.0, 3600.0, "build_seconds")?;
         within(self.highest_level.unwrap_or(1), 1, 1000, "highest_level")?;
         within(self.holds_troops, 0, MOST, "holds_troops")?;
+        within(self.gold_per_second, 0, MOST, "gold_per_second")?;
         if self.badge.corners != 0 {
             within(self.badge.corners, 3, 12, "badge.corners")?;
         }
@@ -801,8 +810,8 @@ impl NukeRules {
 }
 
 fn effects(does: &[Effect], target: bool, place: bool) -> Result<(), String> {
-    if does.is_empty() || does.len() > 10 {
-        return Err(format!("does has {} effects, but has to have from 1 to 10", does.len()));
+    if does.len() > 10 {
+        return Err(format!("does has {} effects, but can have 10", does.len()));
     }
     does.iter().try_for_each(|e| e.check(target, place))
 }
@@ -813,6 +822,13 @@ impl EventRules {
             within(self.seconds, 1.0, 36_000.0, "seconds")?;
         } else if self.seconds != 0.0 {
             return Err("seconds is only for `when = \"timer\"`".into());
+        }
+        let everyone = matches!(self.when, When::Start | When::Timer);
+        if everyone && self.does.iter().any(|e| e.to.is_group()) {
+            return Err("this happens for each player anyway, so does.to has to be \"self\"".into());
+        }
+        if self.does.is_empty() {
+            return Err("does has no effects".into());
         }
         effects(&self.does, self.when.has_target(), self.when.has_place())
     }

@@ -98,6 +98,16 @@ fn effects_that_cannot_work_are_refused() {
             "events.x = { when = 'gift', does = [{ boost = { what = 'income', times = nan, seconds = 1 } }] }",
             "NaN",
         ),
+        ("events.x = { when = 'gift', of = 'city', does = [{ gold = 5 }] }", "of is only for"),
+        ("events.x = { when = 'blast', of = 'city', does = [{ gold = 5 }] }", "there is no `city`"),
+        ("events.x = { when = 'gift', does = [] }", "no effects"),
+        ("events.x = { when = 'gift', does = [{ gold = 5, chance = 2 }] }", "does.chance is 2"),
+        ("events.x = { when = 'gift', does = [{ gold = 5, if = 'owned' }] }", "does.if can't use `owned`"),
+        ("events.x = { when = 'start', does = [{ to = 'others', gold = 5 }] }", "for each player anyway"),
+        (
+            "events.x = { when = 'blast', does = [{ to = 'allies', build = 'city' }] }",
+            "several players at once",
+        ),
         ("map.width = 100_000", "map.width"),
         ("map = { width = 4096, height = 4096 }", "map.width times map.height"),
     ] {
@@ -206,4 +216,196 @@ fn every_map_has_land() {
         let w = World::new(rules.clone(), 128, 128, seed, Difficulty::Easy, &[]);
         assert!(w.land >= 1000, "{} with seed {seed}", w.land);
     }
+}
+
+/// Whatever orders and calls a mod's code comes up with, nothing panics.
+#[test]
+fn no_call_from_a_mod_breaks_the_match() {
+    for seed in 0..6 {
+        let mut w = match_of_bots(seed, 300);
+        w.players.iter_mut().for_each(|p| p.gold = 1_000_000_000);
+        let (tiles, players) = (w.tiles.len() as u32, w.players.len() as u32);
+        let mut n = 0;
+        let mut any = |sides: u32| {
+            n += 1;
+            map::hash(n, seed, 77) % sides
+        };
+        for _ in 0..200 {
+            for _ in 0..40 {
+                let mut who =
+                    || if any(20) == 0 { [0, players, u32::MAX][any(3) as usize] } else { any(players) };
+                let (player, other) = (who(), who());
+                let at =
+                    if any(20) == 0 { [tiles, u32::MAX, 0, tiles - 1][any(4) as usize] } else { any(tiles) };
+                let id = any(w.ids + 2);
+                let much = [0, 1, 5000, u64::MAX][any(4) as usize];
+                match any(27) {
+                    0 | 1 => w.apply(Order::Attack { player, target: other, troops: much }),
+                    2 => w.apply(Order::Retreat { player, target: other }),
+                    3 => w.apply(Order::Boat { player, to: at, troops: much }),
+                    4 => w.apply(Order::Recall { player, boat: id }),
+                    5 => w.apply(Order::Build { player, kind: Kind(any(8) as u8), at }),
+                    6 => w.apply(Order::Upgrade { player, at }),
+                    7 => w.apply(Order::Demolish { player, at }),
+                    8 => w.apply(Order::Nuke { player, weapon: Weapon(any(6) as u8), at }),
+                    9 => w.apply(Order::Warship { player, kind: Ship(any(3) as u8), at }),
+                    10 => w.apply(Order::MoveWarship { player, ship: id, at }),
+                    11 => w.apply(Order::Ally { player, with: other }),
+                    12 => w.apply(Order::Refuse { player, from: other }),
+                    13 => w.apply(Order::Betray { player, ally: other }),
+                    14 => w.apply(Order::Give { player, to: other, troops: much, gold: much }),
+                    15 => w.apply(Order::Embargo { player, on: other, stop: any(2) == 0 }),
+                    16 => w.apply(Order::Target { player, who: other }),
+                    17 => w.apply(Order::Act { player, action: any(9) as u8, at }),
+                    18 => w.give_troops(player, [i64::MIN, i64::MAX, -5, 5000][any(4) as usize]),
+                    19 => w.give_gold(player, [i64::MIN, i64::MAX, -5, 5000][any(4) as usize]),
+                    20 => _ = w.give_building(player, Kind(any(8) as u8), at),
+                    21 => _ = w.strike(player, Weapon(any(6) as u8), at),
+                    23 => _ = w.give_warship(player, Ship(any(3) as u8), at),
+                    24 => _ = w.set_allied(player, other, any(2) == 0),
+                    25 => {
+                        _ = w
+                            .buildings
+                            .get(id as usize)
+                            .map(|b| b.at)
+                            .is_some_and(|at| w.remove_building(at));
+                    }
+                    22 => (0..200).for_each(|i| {
+                        w.hand_over(at.saturating_add(i), player);
+                    }),
+                    _ => w.boost(
+                        player,
+                        Stat::ALL[any(6) as usize],
+                        [0.0, f64::INFINITY, 1.5][any(3) as usize],
+                        much as u32,
+                    ),
+                }
+            }
+            w.step(&[]);
+        }
+        for (i, p) in w.players.iter().enumerate().skip(1) {
+            let held = w.tiles.iter().filter(|&&t| tile::owner(t) == i as u32).count() as u64;
+            assert_eq!(
+                (held, p.troops <= 1_000_000_000_000, p.gold <= 1_000_000_000_000),
+                (p.tiles, true, true)
+            );
+        }
+    }
+}
+
+#[test]
+fn effects_reach_groups_and_can_depend_on_things() {
+    let mut w = war("
+        [events.a]
+        when = 'betrayal'
+        does = [
+            { to = 'everyone', gold = 1 },
+            { to = 'others', gold = 10 },
+            { to = 'allies', gold = 100 },
+            { gold = 1000, if = 'troops >= 500' },
+            { to = 'target', gold = 1000, if = '(tiles > land) + (time < 0)' },
+            { gold = 10_000, chance = 0 },
+            { gold = 100_000, chance = 1 },
+        ]");
+    w.players.iter_mut().for_each(|p| (p.gold, p.troops) = (0, 500));
+    let betrayal = [Event::Betrayed { by: 1, ally: 2 }];
+    w.follow_events(&betrayal);
+    assert_eq!([w.players[1].gold, w.players[2].gold], [101_001, 11]);
+    assert!(w.set_allied(1, 2, true) && !w.set_allied(2, 1, true) && w.allied(1, 2));
+    w.follow_events(&betrayal);
+    assert_eq!([w.players[1].gold, w.players[2].gold], [202_002, 122]);
+    assert!(w.set_allied(1, 2, false) && !w.allied(1, 2) && !w.is_traitor(1));
+}
+
+#[test]
+fn chance_is_about_right_and_always_the_same() {
+    let hits = || {
+        let mut w = war("events.a = { when = 'betrayal', does = [{ gold = 1, chance = 0.3 }] }");
+        w.players[1].gold = 0;
+        w.follow_events(&vec![Event::Betrayed { by: 1, ally: 2 }; 2000]);
+        w.players[1].gold
+    };
+    assert!((500..700).contains(&hits()) && hits() == hits(), "{}", hits());
+}
+
+#[test]
+fn events_can_be_for_one_kind_and_actions_are_events() {
+    let mut w = war("
+        [actions.call]
+        name = 'Call'
+        about = 'For code'
+        icon = 'a'
+        aim = 'enemy'
+        does = []
+        [actions.other]
+        name = 'Other'
+        about = 'For code'
+        icon = 'a'
+        does = []
+        [events.called]
+        when = 'action'
+        of = 'call'
+        does = [{ gold = 7 }, { to = 'target', gold = 9 }]
+        [events.hit]
+        when = 'blast'
+        of = 'hydrogen'
+        does = [{ gold = 50 }]");
+    w.players.iter_mut().for_each(|p| p.gold = 0);
+    // A full army has no room for more troops, but these give none.
+    w.players[1].troops = w.max_troops(1);
+    act(&mut w, 0, at(200, 30));
+    act(&mut w, 1, 0);
+    w.events.extend([Weapon::ATOM, Weapon::HYDROGEN].map(|weapon| Event::Blast {
+        by: 1,
+        of: 2,
+        weapon,
+        at: 0,
+    }));
+    let events = std::mem::take(&mut w.events);
+    w.follow_events(&events);
+    assert_eq!([w.players[1].gold, w.players[2].gold], [57, 9]);
+    let heard: Vec<_> =
+        events.iter().filter_map(|e| w.happened(e)).map(|h| (h.when, h.target, h.what)).collect();
+    assert_eq!(heard[..2], [(When::Action, 2, 0), (When::Action, tile::NOBODY, 1)]);
+}
+
+#[test]
+fn buildings_earn_gold_even_far_too_much() {
+    let mut w = war("buildings.city.gold_per_second = 70\nplayers.human.gold_per_second = 3");
+    w.give_building(1, Kind::CITY, at(30, 30));
+    w.buildings[0].done = 0;
+    let before = w.players[1].gold;
+    run(&mut w, 20);
+    assert_eq!(w.players[1].gold - before, 146);
+
+    let most = 1_000_000_000_000;
+    let mut w = war(&format!("players.human.gold_per_second = {most}"));
+    w.tick = 5_000_000;
+    w.boost(1, Stat::Income, 100.0, 1000);
+    w.players[1].gold = 0;
+    run(&mut w, 1);
+    assert_eq!(w.players[1].gold, most / 10);
+}
+
+#[test]
+fn code_can_add_ships_and_remove_buildings() {
+    let mut w = war("");
+    assert!(!w.give_warship(1, Ship::WARSHIP, at(30, 30)), "that's land");
+    assert!(w.give_warship(1, Ship::WARSHIP, at(125, 60)) && w.warships.len() == 1);
+    assert!(w.give_building(1, Kind::POST, at(30, 30)));
+    let post = w.buildings[0].at;
+    assert!(w.remove_building(post) && !w.remove_building(post));
+    assert!(w.kind_at(post).is_none() && w.guard(post, 1).is_none());
+}
+
+/// With the most players and rules, and all of them at once.
+#[test]
+fn effects_for_everyone_have_a_limit() {
+    let rules: Vec<_> = (0..50)
+        .map(|i| format!("events.a{i} = {{ when = 'betrayal', does = [{{ to = 'everyone', gold = 1 }}] }}"))
+        .collect();
+    let mut w = war(&rules.join("\n"));
+    w.players.iter_mut().for_each(|p| p.gold = 0);
+    w.follow_events(&vec![Event::Betrayed { by: 1, ally: 2 }; 5000]);
+    assert_eq!(w.players[1].gold + w.players[2].gold, 20_000);
 }

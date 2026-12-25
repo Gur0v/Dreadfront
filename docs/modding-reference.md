@@ -27,6 +27,7 @@ Every setting a mod can use, and its limits. If you're new to this, start with t
 | `about` | One line on what it does, up to 200 letters. You can leave it out |
 | `author` | Who made it, up to 40 letters. You can leave it out |
 | `game` | The version of the game it's made for, exactly, such as `"0.1.0"` |
+| `needs` | The folders of the mods it builds on, such as `["archipelago"]`. They have to be on and above it. You can leave it out |
 
 ## Units
 
@@ -50,7 +51,8 @@ or `false` anyway. It also takes out a whole building, ship, nuke, action or eve
 ## Formulas
 
 You can use `+`, `-`, `*`, `/`, `^` for powers, brackets, and these functions: `min(a, b)`, `max(a, b)`, `floor(a)` to
-round down, and `exp(a)`. Each setting knows only its own names:
+round down, and `exp(a)`. `<`, `>`, `<=` and `>=` give 1 if they're true and 0 if not, so `(tiles > 500) * 1000` is 1000
+for anyone with more than 500 tiles. Each setting knows only its own names:
 
 | Setting | Names |
 |---|---|
@@ -58,7 +60,7 @@ round down, and `exp(a)`. Each setting knows only its own names:
 | `price` of a ship | `owned`: how many of them the player has |
 | `price` of a nuke | `launched`: how many of them anyone has launched in this match |
 | `price` of an action | `used`: how often the player has bought it |
-| `troops` and `gold` of an [effect](#effects) | About whoever gets them: `troops`, `gold`, `tiles`, and `most`, the most troops they can have |
+| `troops`, `gold` and `if` of an [effect](#effects) | About whoever it's for: `troops`, `gold`, `tiles`, and `most`, the most troops they can have. About the match: `land`, how many tiles of land there are, and `time`, the seconds since it began |
 | `intercepts.range` | `level`: the building's level |
 | `troops.most` | `tiles`: the player's land |
 | `troops.growth` | `tiles`, `troops`: the player's army, `most`: the most it can be |
@@ -134,6 +136,7 @@ A building can have any of these abilities, and as many as you like:
 | Setting | What it does | Limits |
 |---|---|---|
 | `holds_troops` | Room for this many more troops with each level | |
+| `gold_per_second` | Each level earns this much | |
 | `harbor = true` | Has to stand on a coast, trades with other harbors, and sends out warships | |
 | `sends_trains = { radius }` | Lays rails to stations in range and sends trains | 15 to 200 |
 | `pays_trains = true` | Is a station where trains bring gold | |
@@ -215,7 +218,7 @@ complete.
 | `price` | A number or a formula | 0 by default |
 | `cooldown_seconds` | How long until the player can buy it again | 0 to 36,000, 0 by default |
 | `aim` | Where the player has to click first: `"spot"` for anywhere, `"own"`, `"enemy"` or `"ally"` for that land | Nowhere by default |
-| `does` | A list of [effects](#effects) | 1 to 10, also for events |
+| `does` | A list of [effects](#effects) | Up to 10. `[]` is for actions that a mod's [code](#code) carries out |
 
 ## Effects
 
@@ -223,7 +226,9 @@ Each entry in `does` can have any of these, and they happen in the order of the 
 
 | Setting | What it does | Limits |
 |---|---|---|
-| `to` | Whom it's for: `"self"`, or `"target"` for the other side | `"self"` by default |
+| `to` | Whom it's for: `"self"`, `"target"` for the other side, `"allies"` of the first, `"others"` for everyone but the first, or `"everyone"` | `"self"` by default |
+| `if` | A formula. Nothing in this entry happens if it's 0 | |
+| `chance` | How likely this entry is to happen | 0 to 1, 1 by default |
 | `troops`, `gold` | Gives that much, or takes it if it's below 0. A number or a formula | |
 | `boost = { what, times, seconds }` | Multiplies something for a while | `times` 0.01 to 100, `seconds` 0.1 to 36,000 |
 | `build` | Starts a building for free, by its name in the rules, such as `"city"` | Needs a place |
@@ -233,6 +238,9 @@ Each entry in `does` can have any of these, and they happen in the order of the 
 | `sound` | Plays a sound from the folder `sounds` | |
 
 Troops only fill the room there is. The rest is lost.
+
+With `allies`, `others` or `everyone`, `if`, `chance` and the formulas go for each of them on their own, and there can't
+be a `build`, `blast` or `mark`. Such effects reach 20,000 players in a tick, counting each as often as it's reached.
 
 `boost.what` is one of these. Several boosts multiply each other:
 
@@ -273,6 +281,24 @@ does = [{ gold = 50_000 }]
 | `alliance` | Two become allies | One | The other | |
 | `betrayal` | Someone ends an alliance | Who ended it | Their ally | |
 | `gift` | Someone gives troops or gold | Who gave | Who got it | |
+| `action` | Someone buys an action | Who bought it | Whose land they aimed at | |
+| `alliance_ended` | An alliance runs out | One | The other | |
+
+`of` makes an event only for one thing, by its name in the rules. It works for `launch` and `blast` with a nuke, for
+`building_started`, `building_lost` and `building_taken` with a building, and for `action` with an action:
+
+```toml
+[events.fallout]
+when = "blast"
+of = "hydrogen"
+does = [
+    { to = "others", say = "{self} used a hydrogen bomb" },
+    { to = "target", gold = "gold / 10", if = "tiles < land / 20", chance = 0.5 },
+]
+```
+
+An event has from 1 to 10 effects. `start` and `timer` happen for each player anyway, so their effects can only be for
+`self`.
 
 If there's no one on the other side, as with a nuke on free land, nothing happens for them. Whoever is out can still get a
 message or hear a sound. What an event does can't set off other events, except through the parts of a nuke that splits:
@@ -313,14 +339,20 @@ and for blasts and interceptions on the screen.
 |---|---|
 | `start()` | Once, as the match begins |
 | `tick()` | Ten times a second |
-| `event(what, by, target, at)` | After something happened. `at` is -1 if it has no place |
+| `event(when, by, target, at, what)` | After something happened. `at` is -1 if it has no place. `what` is the number of the building, nuke or action, the troops of an attack, or the gold of a conquest |
+| `order(what, player, a, b, c)` | A person gave an order. Return 0 to turn it down, or anything else to let it through |
 | `press(player, button)` | A player pressed a button on one of the mod's panels |
 
 What it can call, the numbers of events and lists, and how they work is all in [`kit/src/lib.rs`](../kit/src/lib.rs).
 The functions are in the module `game`. A file called `code.wat`, in the text format of WebAssembly, works too.
 
 - `start` can take 100 million steps, and everything in one tick 5 million together. That's fuel as
-  [wasmi](https://docs.rs/wasmi) counts it, about one for each instruction. Asking the game for a lot costs more.
+  [wasmi](https://docs.rs/wasmi) counts it, about one for each instruction. Asking the game for a lot costs more. It
+  can call the game's functions 2 million times in `start` and 100,000 times in a tick.
+- `log` writes up to 20 lines in a tick.
+- `order` only gets what people do, not what nations, tribes or other mods do.
+- For a button with a price, a cooldown and an aim, add an [action](#actions) with `does = []` to `rules.toml`, and wait
+  for its event.
 - It can use 64 MB of memory.
 - Use `kit::random` for chance. There's no clock and no other source of it, so a match plays out the same way every time.
 - A panel can have 12 lines. The game shows as many panels as fit on the screen.
@@ -335,7 +367,7 @@ The functions are in the module `game`. A file called `code.wat`, in the text fo
 | `mod.toml` | Name and version, the only one that has to be there | 256 KB, UTF-8 text |
 | `rules.toml`, `looks.toml` | See above | 256 KB, UTF-8 text |
 | `map.png` | A map | 16 MB |
-| `icons/*.svg` | Icons, without `<use>`, `<marker>`, `<pattern>`, `<mask>`, `<clipPath>`, `<filter>` and text | 64 KB each |
-| `sounds/*.wav` | Sounds | 16 MB and a minute of stereo each, three minutes together |
+| `icons/*.svg` | Icons, without `<use>`, `<marker>`, `<pattern>`, `<mask>`, `<clipPath>`, `<filter>` and text | 64 KB, 5000 lines and curves, and 50 groups inside each other |
+| `sounds/*.wav` | Sounds, mono or stereo, with 4,000 to 192,000 samples a second | 16 MB and a minute of stereo each, three minutes together |
 | `code.wasm` or `code.wat` | Code | 16 MB |
 | `native.so`, `native.dylib` or `native.dll` | A native mod for Linux, macOS or Windows | 64 MB |

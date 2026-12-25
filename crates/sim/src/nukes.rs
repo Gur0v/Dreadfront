@@ -368,7 +368,7 @@ impl World {
         self.warships.retain(|s| far(s.at));
         self.trains.retain(|t| far(t.at()));
         for b in self.raze(|b| !far(b.at)) {
-            self.events.push(Event::BuildingLost { at: b.at, by, of: self.owner(b.at) });
+            self.events.push(Event::BuildingLost { kind: b.kind, at: b.at, by, of: self.owner(b.at) });
         }
         // Those whose land burned went to nobody.
         for event in &mut self.events[before..] {

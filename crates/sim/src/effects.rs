@@ -3,11 +3,15 @@
 use serde::Deserialize;
 
 use crate::formula::{Formula, Var};
-use crate::rules::{ActionRules, MOST, knows, within};
-use crate::{Event, Kind, Weapon, World, ticks};
+use crate::rules::{ActionRules, Ids, MOST, knows, within};
+use crate::{Event, Kind, Ship, TICKS_PER_SECOND, Weapon, World, ticks};
 
 /// Blasts that mods set off for free, in one tick.
 const MOST_BLASTS: u32 = 20;
+/// Effects on several players at once, in one tick, each player counted.
+const MOST_SHARED: u32 = 20_000;
+/// With so many warships at sea, mods can't add any.
+const MOST_WARSHIPS: usize = 1000;
 /// With so many nukes in the air, mods can't add any that split.
 const MOST_PARTS: usize = 2000;
 /// Each player's boosts at once.
@@ -59,6 +63,11 @@ pub enum Whom {
     Doer,
     /// The other side of it.
     Target,
+    /// Everyone allied with the first.
+    Allies,
+    /// Everyone but the first.
+    Others,
+    Everyone,
 }
 
 /// What an action needs a click on the map for.
@@ -97,6 +106,21 @@ pub enum When {
     Alliance,
     Betrayal,
     Gift,
+    /// Someone bought an action.
+    Action,
+    AllianceEnded,
+}
+
+/// What happened in a match, as mods hear of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Happened {
+    pub when: When,
+    /// Who did it, and to whom. [`tile::NOBODY`] if there is no one.
+    pub by: u32,
+    pub target: u32,
+    pub at: Option<u32>,
+    /// The kind of building, nuke or action, or the troops or gold.
+    pub what: u64,
 }
 
 impl When {
@@ -127,6 +151,11 @@ pub struct EventRules {
     /// Between two times of a timer.
     #[serde(default)]
     pub seconds: f64,
+    /// Only for this building, nuke or action, by its name.
+    #[serde(default)]
+    of: Option<String>,
+    #[serde(skip)]
+    pub only: Option<u64>,
     pub does: Vec<Effect>,
 }
 
@@ -135,6 +164,11 @@ pub struct EventRules {
 #[serde(default, deny_unknown_fields, expecting = "a table")]
 pub struct Effect {
     pub to: Whom,
+    /// Nothing happens where this is 0.
+    #[serde(rename = "if")]
+    condition: Option<Formula>,
+    /// From 0 to 1.
+    chance: Option<f64>,
     pub troops: Formula,
     pub gold: Formula,
     pub boost: Option<BoostRules>,
@@ -212,6 +246,25 @@ fn line(text: &str, most: usize) -> String {
     text.chars().filter(|c| !c.is_control()).take(most).collect()
 }
 
+/// What a formula in an effect can ask for.
+const KNOWN: [Var; 6] = [Var::Most, Var::Troops, Var::Gold, Var::Tiles, Var::Land, Var::Time];
+
+impl EventRules {
+    /// Looks up what it's only for.
+    pub(crate) fn resolve(&mut self, ids: &Ids) -> Result<(), String> {
+        let Some(of) = &self.of else { return Ok(()) };
+        let list = match self.when {
+            When::Launch | When::Blast => &ids.nukes,
+            When::BuildingStarted | When::BuildingLost | When::BuildingTaken => &ids.buildings,
+            When::Action => &ids.actions,
+            _ => return Err("of is only for events with a building, a nuke or an action".into()),
+        };
+        let place = list.iter().position(|id| id == of);
+        self.only = Some(place.ok_or_else(|| format!("there is no `{of}` for `of`"))? as u64);
+        Ok(())
+    }
+}
+
 impl Effect {
     /// Looks up the names of buildings and nukes.
     pub(crate) fn resolve(&mut self, buildings: &[String], nukes: &[String]) -> Result<(), String> {
@@ -231,11 +284,17 @@ impl Effect {
 
     /// Checks one effect of something that may have a target and a place.
     pub(crate) fn check(&self, target: bool, place: bool) -> Result<(), String> {
-        let known = [Var::Most, Var::Troops, Var::Gold, Var::Tiles];
-        knows(&self.troops, &known, "does.troops")?;
-        knows(&self.gold, &known, "does.gold")?;
+        knows(&self.troops, &KNOWN, "does.troops")?;
+        knows(&self.gold, &KNOWN, "does.gold")?;
+        if let Some(condition) = &self.condition {
+            knows(condition, &KNOWN, "does.if")?;
+        }
+        within(self.chance.unwrap_or(1.0), 0.0, 1.0, "does.chance")?;
         if self.to == Whom::Target && !target {
             return Err("does.to can't be \"target\" here: there is no one on the other side".into());
+        }
+        if self.to.is_group() && self.needs_place() {
+            return Err("does can't use build, blast or mark for several players at once".into());
         }
         if self.needs_place() && !place {
             return Err("does can't use build, blast or mark here: there is no place for them".into());
@@ -260,16 +319,24 @@ impl Effect {
     }
 }
 
+impl Whom {
+    pub(crate) const fn is_group(self) -> bool {
+        matches!(self, Self::Allies | Self::Others | Self::Everyone)
+    }
+}
+
 impl ActionRules {
     /// Whether all it ever does is to give its buyer troops.
     fn only_troops(&self) -> bool {
-        self.does.iter().all(|e| {
-            e.to == Whom::Doer
-                && e.troops.is_set()
-                && !e.gold.is_set()
-                && e.boost.is_none()
-                && !e.needs_place()
-        })
+        // Without any effects, it's for a mod's code.
+        !self.does.is_empty()
+            && self.does.iter().all(|e| {
+                e.to == Whom::Doer
+                    && e.troops.is_set()
+                    && !e.gold.is_set()
+                    && e.boost.is_none()
+                    && !e.needs_place()
+            })
     }
 }
 
@@ -343,23 +410,63 @@ impl World {
         p.acted[action as usize] = (used + 1, self.tick + rules.cooldown_ticks());
         let place = (rules.aim != Aim::Nothing).then_some(at);
         let target = place.map_or(tile::NOBODY, |at| self.owner(at));
+        self.events.push(Event::Acted { by: player, action, at: place });
         rules.does.iter().for_each(|e| self.affect(e, player, target, place));
     }
 
-    /// Makes an effect happen, except for whoever isn't there anymore.
+    /// Makes an effect happen for everyone it's for.
     fn affect(&mut self, effect: &Effect, doer: u32, target: u32, place: Option<u32>) {
-        let player = if effect.to == Whom::Doer { doer } else { target };
+        let everyone = 1..self.players.len() as u32;
+        let group: Vec<u32> = match effect.to {
+            Whom::Doer => return self.affect_one(effect, doer, doer, target, place),
+            Whom::Target => return self.affect_one(effect, target, doer, target, place),
+            // One mod could otherwise keep a tick busy for seconds.
+            _ if self.shared >= MOST_SHARED => return,
+            Whom::Allies => self.allies(doer).collect(),
+            Whom::Others => everyone.filter(|&p| p != doer).collect(),
+            Whom::Everyone => everyone.collect(),
+        };
+        for player in group {
+            if self.shared >= MOST_SHARED {
+                return;
+            }
+            self.shared += 1;
+            if self.is_player(player) {
+                self.affect_one(effect, player, doer, target, None);
+            }
+        }
+    }
+
+    /// Makes an effect happen, except for whoever isn't there anymore.
+    fn affect_one(&mut self, effect: &Effect, player: u32, doer: u32, target: u32, place: Option<u32>) {
+        if let Some(chance) = effect.chance {
+            self.dice += 1;
+            // Another salt than those of `random` and the rest of the game.
+            if self.roll(0, self.dice ^ 0x6469_6365, 1_000_000) as f64 >= chance * 1e6 {
+                return;
+            }
+        }
         let alive = self.is_player(player);
-        if alive {
+        let needs_vars = effect.troops.is_set() || effect.gold.is_set() || effect.condition.is_some();
+        let (mut troops, mut gold) = (0, 0);
+        if needs_vars {
+            // Whoever is out has nothing.
             let p = &self.players[player as usize];
             let vars = [
-                (Var::Most, self.max_troops(player) as f64),
+                (Var::Most, if alive { self.max_troops(player) as f64 } else { 0.0 }),
                 (Var::Troops, p.troops as f64),
                 (Var::Gold, p.gold as f64),
                 (Var::Tiles, p.tiles as f64),
+                (Var::Land, self.land as f64),
+                (Var::Time, self.tick as f64 / TICKS_PER_SECOND as f64),
             ];
+            if effect.condition.as_ref().is_some_and(|c| c.eval(&vars) == 0.0) {
+                return;
+            }
             let amount = |formula: &Formula| formula.eval(&vars).clamp(-(MOST as f64), MOST as f64) as i64;
-            let (troops, gold) = (amount(&effect.troops), amount(&effect.gold));
+            (troops, gold) = (amount(&effect.troops), amount(&effect.gold));
+        }
+        if alive {
             self.give_troops(player, troops);
             self.give_gold(player, gold);
             if let Some(b) = effect.boost {
@@ -394,7 +501,7 @@ impl World {
     /// in this tick. Only the parts of nukes that split do later, and [`World::strike`] limits those.
     pub(crate) fn follow_events(&mut self, events: &[Event]) {
         let rules = self.rules.clone();
-        let happened: Vec<_> = events.iter().filter_map(|e| self.sides(e)).collect();
+        let happened: Vec<_> = events.iter().filter_map(|e| self.happened(e)).collect();
         for rule in &rules.events {
             let everyone = match rule.when {
                 When::Start => self.tick == 1,
@@ -408,31 +515,43 @@ impl World {
                     }
                 }
             }
-            for &(when, doer, target, place) in &happened {
-                if when == rule.when {
-                    rule.does.iter().for_each(|e| self.affect(e, doer, target, place));
+            for h in &happened {
+                if h.when == rule.when && rule.only.is_none_or(|only| only == h.what) {
+                    rule.does.iter().for_each(|e| self.affect(e, h.by, h.target, h.at));
                 }
             }
         }
     }
 
-    /// What happened, who did it to whom, and where.
-    pub fn sides(&self, event: &Event) -> Option<(When, u32, u32, Option<u32>)> {
-        Some(match *event {
-            Event::Attacked { by, target, .. } => (When::Attack, by, target, None),
-            Event::Conquered { winner, loser, .. } => (When::Conquest, winner, loser, None),
-            Event::Launched { by, at, .. } => (When::Launch, by, self.owner(at), Some(at)),
-            Event::Blast { by, of, at, .. } => (When::Blast, by, of, Some(at)),
-            Event::Intercepted { at, by, of } => (When::Intercept, by, of, Some(at)),
-            Event::ShipLost { at, by, of } => (When::ShipSunk, by, of, Some(at)),
-            Event::BuildingStarted { by, at, .. } => (When::BuildingStarted, by, tile::NOBODY, Some(at)),
-            Event::BuildingLost { at, by, of } => (When::BuildingLost, by, of, Some(at)),
-            Event::BuildingTaken { at, by, of } => (When::BuildingTaken, by, of, Some(at)),
-            Event::Allied { a, b } => (When::Alliance, a, b, None),
-            Event::Betrayed { by, ally } => (When::Betrayal, by, ally, None),
-            Event::Gift { from, to, .. } => (When::Gift, from, to, None),
+    /// An event as mods hear of it, if they do.
+    pub fn happened(&self, event: &Event) -> Option<Happened> {
+        let nobody = tile::NOBODY;
+        let (when, by, target, at, what) = match *event {
+            Event::Attacked { by, target, troops } => (When::Attack, by, target, None, troops),
+            Event::Conquered { winner, loser, gold } => (When::Conquest, winner, loser, None, gold),
+            Event::Launched { by, weapon, at } => {
+                (When::Launch, by, self.owner(at), Some(at), weapon.0 as u64)
+            }
+            Event::Blast { by, of, weapon, at } => (When::Blast, by, of, Some(at), weapon.0 as u64),
+            Event::Intercepted { at, by, of } => (When::Intercept, by, of, Some(at), 0),
+            Event::ShipLost { at, by, of } => (When::ShipSunk, by, of, Some(at), 0),
+            Event::BuildingStarted { by, kind, at } => {
+                (When::BuildingStarted, by, nobody, Some(at), kind.0 as u64)
+            }
+            Event::BuildingLost { kind, at, by, of } => (When::BuildingLost, by, of, Some(at), kind.0 as u64),
+            Event::BuildingTaken { kind, at, by, of } => {
+                (When::BuildingTaken, by, of, Some(at), kind.0 as u64)
+            }
+            Event::Allied { a, b } => (When::Alliance, a, b, None, 0),
+            Event::Betrayed { by, ally } => (When::Betrayal, by, ally, None, 0),
+            Event::Gift { from, to, .. } => (When::Gift, from, to, None, 0),
+            Event::Acted { by, action, at } => {
+                (When::Action, by, at.map_or(nobody, |at| self.owner(at)), at, action as u64)
+            }
+            Event::Expired { a, b } => (When::AllianceEnded, a, b, None, 0),
             _ => return None,
-        })
+        };
+        Some(Happened { when, by, target, at, what })
     }
 
     // --- The effects themselves ---
@@ -491,6 +610,36 @@ impl World {
         }
         let Ok(at) = self.place_for(player, kind, at) else { return false };
         self.found(player, kind, at);
+        true
+    }
+
+    /// Takes a building off the map. Whether there was one.
+    pub fn remove_building(&mut self, at: u32) -> bool {
+        !self.raze(|b| b.at == at).is_empty()
+    }
+
+    /// Puts a warship on open water for free. Whether that's possible.
+    pub fn give_warship(&mut self, player: u32, kind: Ship, at: u32) -> bool {
+        let possible = kind.index() < self.rules.ships.len()
+            && self.is_player(player)
+            && self.tiles.get(at as usize).is_some_and(|t| t & tile::OCEAN != 0)
+            && self.warships.len() < MOST_WARSHIPS;
+        if possible {
+            self.add_warship(player, kind, at, at);
+        }
+        possible
+    }
+
+    /// Makes two players allies or ends that, without anyone being a traitor. Whether it changed.
+    pub fn set_allied(&mut self, a: u32, b: u32, allied: bool) -> bool {
+        if !self.is_player(a) || !self.is_player(b) || a == b || self.allied(a, b) == allied {
+            return false;
+        }
+        if allied {
+            self.unite(a, b);
+        } else {
+            self.part(a, b);
+        }
         true
     }
 
@@ -587,7 +736,7 @@ impl World {
     /// Ends what has run out.
     pub(crate) fn expire_effects(&mut self) {
         let tick = self.tick;
-        self.strikes = 0;
+        (self.strikes, self.shared, self.dice) = (0, 0, 0);
         self.markers.retain(|m| tick < m.until);
     }
 }

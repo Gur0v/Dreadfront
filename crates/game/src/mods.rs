@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -45,6 +45,8 @@ pub struct Mod {
     file: Result<Rc<Content>, String>,
     /// Changes with its files.
     stamp: u64,
+    /// The mods that have to be on above it.
+    needs: Vec<String>,
     /// Its library, if it's a program of its own.
     native: Option<Rc<[u8]>>,
     /// The player said that they trust that program.
@@ -65,7 +67,8 @@ impl Mod {
 /// Where a mod's code comes from.
 enum Source {
     Code(Code),
-    Native(Native),
+    /// Also with its folder's name.
+    Native(Native, String),
 }
 
 /// `mod.toml`
@@ -77,6 +80,9 @@ struct Label {
     #[serde(default)]
     author: String,
     game: String,
+    /// The folders of mods it builds on.
+    #[serde(default)]
+    needs: Vec<String>,
 }
 
 /// `mods.toml`: the order, and what's on.
@@ -135,6 +141,7 @@ impl Mods {
             Ok(saved) => mods.saved = saved,
             Err(why) => mods.choice_error = Some(format!("Can't tell which mods were on: {why}")),
         }
+        mods.distrust_crashed();
         mods.refresh();
         mods
     }
@@ -152,6 +159,34 @@ impl Mods {
         let folder = self.folder.as_deref()?;
         let usual = usual_folder().is_some_and(|usual| usual == folder);
         Some(if usual { folder.parent()? } else { folder }.join("mods.toml"))
+    }
+
+    /// Has the name of the native mod that's loading. If the game finds it when it starts, that mod
+    /// ended the game, and would each time.
+    fn loading(&self) -> Option<PathBuf> {
+        Some(self.choices()?.with_file_name("mods.loading"))
+    }
+
+    /// Runs a native mod's code that could end the game before the player can turn it off.
+    fn watched<T>(&self, id: &str, run: impl FnOnce() -> T) -> T {
+        let note = self.loading();
+        // Without the note, it's only less safe.
+        let _ = note.as_ref().map(|note| fs::write(note, id));
+        let done = run();
+        let _ = note.map(fs::remove_file);
+        done
+    }
+
+    fn distrust_crashed(&mut self) {
+        let Some(note) = self.loading() else { return };
+        let Ok(Some(id)) = read(&note) else { return };
+        let _ = fs::remove_file(note);
+        if let Some(choice) = self.saved.mods.iter_mut().find(|c| c.id == id) {
+            (choice.on, choice.trusted) = (false, None);
+            let _ = self.save();
+            let id = clean(&id, 64);
+            self.choice_error = Some(format!("{id} is off, because the game ended while it was loading it"));
+        }
     }
 
     /// Reads the folder again. Whether anything changed.
@@ -225,7 +260,7 @@ impl Mods {
         let script = |(name, source): &(String, Source)| {
             let script = match source {
                 Source::Code(code) => code.script(name),
-                Source::Native(native) => native.script(),
+                Source::Native(native, id) => self.watched(id, || native.script()),
             };
             Some(script.unwrap_or_else(|why| Box::new(Broken(name.clone(), why))))
         };
@@ -266,7 +301,12 @@ impl Mods {
         let new = path.with_extension("toml.new");
         path.parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&new, text))
+            .and_then(|()| {
+                let mut file = File::create(&new)?;
+                file.write_all(text.as_bytes())?;
+                // Else the new file could be empty after a power cut.
+                file.sync_all()
+            })
             .and_then(|()| fs::rename(&new, &path))
             .map_err(|e| e.to_string())
     }
@@ -280,7 +320,11 @@ impl Mods {
         self.rules = Rules::base();
         (self.map, self.sources) = (None, Vec::new());
         let mut looks = Looks::default();
-        for (i, m) in self.list.iter_mut().enumerate() {
+        let mut list = std::mem::take(&mut self.list);
+        let ids: Vec<_> = list.iter().map(|m| m.id.clone()).collect();
+        // Which mods are on so far.
+        let mut works = vec![false; list.len()];
+        for (i, m) in list.iter_mut().enumerate() {
             m.clashes.clear();
             let file = match &m.file {
                 Ok(file) => file.clone(),
@@ -289,7 +333,16 @@ impl Mods {
                     continue;
                 }
             };
-            let mut with = if m.on { stack.clone() } else { Stack::default() };
+            let place = |id: &String| ids.iter().position(|other| other == id);
+            if let Some(need) = m.needs.iter().find(|&id| !place(id).is_some_and(|i| works[i])) {
+                m.error = Some(place(need).map_or_else(
+                    || format!("Needs the mod {need}, which isn't in the folder"),
+                    |other| format!("Needs {} to be on and above it", names[other]),
+                ));
+                continue;
+            }
+            // One that builds on others only makes sense on top of them.
+            let mut with = if m.on || !m.needs.is_empty() { stack.clone() } else { Stack::default() };
             let tried = with.add(&file.rules).and_then(|replaced| Ok((replaced, with.rules()?)));
             let (replaced, rules) = match tried {
                 Ok(works) => works,
@@ -305,12 +358,12 @@ impl Mods {
             if let Some(bytes) = &m.native {
                 let loaded = self.loaded.iter().find(|l| l.0 == *bytes).map(|l| l.1);
                 let folder = self.folder.as_deref().unwrap_or(Path::new("")).join(&m.id);
-                match loaded.map_or_else(|| Native::load(bytes, &folder), Ok) {
+                match loaded.map_or_else(|| self.watched(&m.id, || Native::load(bytes, &folder)), Ok) {
                     Ok(native) => {
                         if loaded.is_none() {
                             self.loaded.push((bytes.clone(), native));
                         }
-                        self.sources.push((m.name.clone(), Source::Native(native)));
+                        self.sources.push((m.name.clone(), Source::Native(native, m.id.clone())));
                     }
                     Err(why) => {
                         m.error = Some(clean(&why, 300));
@@ -321,6 +374,7 @@ impl Mods {
             if let Some(code) = &file.code {
                 self.sources.push((m.name.clone(), Source::Code(code.clone())));
             }
+            works[i] = true;
             looks.add(&file);
             self.map = file.map.clone().or(self.map.take());
             (stack, self.rules) = (with, rules.into());
@@ -335,6 +389,7 @@ impl Mods {
             note(&file.rules.parse().expect("it was just added"), "", i, &mut changed);
             keys.into_iter().for_each(|key| changed.entry(key).or_default().push(i));
         }
+        self.list = list;
         self.looks = looks.into();
     }
 }
@@ -418,6 +473,7 @@ fn load(id: String, odd: bool, folder: &Path, before: &[Mod]) -> Mod {
         clashes: Vec::new(),
         file: Err(String::new()),
         stamp: 0,
+        needs: Vec::new(),
         native: None,
         trusted: false,
     };
@@ -427,6 +483,10 @@ fn load(id: String, odd: bool, folder: &Path, before: &[Mod]) -> Mod {
             loaded.name = name;
         }
         (loaded.about, loaded.author) = (clean(&label.about, 200), clean(&label.author, 40));
+        if label.needs.len() > MOST_MODS {
+            return Err(format!("mod.toml: needs has more than {MOST_MODS} mods"));
+        }
+        loaded.needs = label.needs.iter().map(|id| clean(id, 64)).collect();
         if odd {
             return Err("Its folder needs a shorter name without unusual characters".into());
         }
@@ -678,6 +738,51 @@ pub mod tests {
         assert_eq!((rules.game.win_share, rules.game.boats, rules.game.building_gap), (90, 3, 20));
         mods.switch("a", false);
         assert_eq!((win_share(&mods), mods.list[1].error.as_ref()), (95, None));
+    }
+
+    #[test]
+    fn a_mod_can_need_others() {
+        let folder = Folder::new("needs");
+        folder.add("base", "actions.a = { name = 'A', about = 'A', icon = 'a', does = [{ gold = 1 }] }");
+        let label = |needs: &str| format!("name = 'More'\ngame = '{VERSION}'\nneeds = {needs}");
+        folder.add("more", "actions.a.price = 5");
+        folder.put("more/mod.toml", label("['base']"));
+        let mut mods = folder.open();
+        let error = |mods: &Mods, id: &str| mods.list.iter().find(|m| m.id == id).unwrap().error.clone();
+        let needed = Some("Needs The base to be on and above it".into());
+        assert_eq!(error(&mods, "more"), needed);
+        mods.switch("base", true);
+        assert_eq!(error(&mods, "more"), None, "it would work now");
+        mods.switch("more", true);
+        assert_eq!(mods.rules().actions.len(), 1);
+        mods.raise("more");
+        assert_eq!((error(&mods, "more"), error(&mods, "base")), (needed.clone(), None));
+        mods.raise("base");
+        folder.put("base/rules.toml", "= broken");
+        mods.refresh();
+        assert_eq!(error(&mods, "more"), needed, "one that fails is as good as off");
+        folder.put("more/mod.toml", label("['gone']"));
+        mods.refresh();
+        assert!(error(&mods, "more").unwrap().contains("gone, which isn't in the folder"));
+    }
+
+    #[test]
+    fn a_program_that_ended_the_game_is_off_the_next_time() {
+        let folder = Folder::new("crashed");
+        for id in ["bad", "fine"] {
+            folder.add(id, "");
+            folder.put(&format!("{id}/{}", Native::file()), "not a library");
+        }
+        let mut mods = folder.open();
+        ["bad", "fine"].into_iter().for_each(|id| mods.trust(id));
+        assert!(!folder.0.join("mods.loading").exists(), "only while it loads");
+        folder.put("mods.loading", "bad");
+        for start in 0..2 {
+            let mods = folder.open();
+            assert_eq!(mods.list.iter().map(|m| m.on).collect::<Vec<_>>(), [false, true]);
+            assert!(mods.list[0].needs_trust());
+            assert_eq!(mods.error().is_some_and(|e| e.contains("bad is off")), start == 0);
+        }
     }
 
     #[test]
