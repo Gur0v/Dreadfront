@@ -6,7 +6,7 @@ use vello::kurbo::Point;
 use winit::dpi::PhysicalSize;
 use winit::keyboard::KeyCode;
 
-use super::Game;
+use super::{Flight, Game};
 
 /// How far the keys move the view, in pixels a second.
 const PAN: f32 = 1250.0;
@@ -105,6 +105,34 @@ impl Game {
             (b.id, trail)
         };
         self.trails = self.world.boats.iter().map(trail).collect();
+    }
+
+    /// Flies the shells on by a tick. They aim at where their target will be, so they fly straight as
+    /// long as it does, and meet it where it's drawn.
+    pub(super) fn follow_shells(&mut self) {
+        let mut flights = std::mem::take(&mut self.flights);
+        let fly = |shell: &sim::Shell| {
+            let key = (shell.by, shell.fired);
+            // A ship ends this tick halfway to its tile, see `glide`.
+            let (target, moved) = self
+                .wakes
+                .get(&shell.ship)
+                .map_or((self.middle_of(shell.to), Vec2::ZERO), |[a, b, c]| (b.midpoint(*c), (c - a) / 2.0));
+            let flight = flights.remove(&key);
+            let (at, last, drift) = match flight {
+                Some(f) => (f.at + f.steps[1], Some(f.steps[1]), f.drift.lerp(moved, 0.2)),
+                None => (self.glide_start(shell), None, moved),
+            };
+            let left = shell.lands.saturating_sub(self.world.tick).max(1) as f32;
+            let step = (target + drift * (left - 1.0) - at) / left;
+            (key, Flight { at, steps: [last.unwrap_or(step), step], drift })
+        };
+        self.flights = self.world.shells.iter().map(fly).collect();
+    }
+
+    /// Where the ship that fired a shell is drawn at the start of a tick.
+    fn glide_start(&self, shell: &sim::Shell) -> Vec2 {
+        self.wakes.get(&shell.by).map_or_else(|| self.middle_of(shell.from), |[a, b, _]| a.midpoint(*b))
     }
 
     pub(super) fn move_camera(&mut self, dt: f32) {

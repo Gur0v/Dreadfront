@@ -437,3 +437,43 @@ fn only_fights_get_a_ring() {
     game.world.warships[i].player = 3;
     assert_eq!(game.in_my_fight(&game.world.warships[i]), game.world.ship_owner(other) == Some(ME));
 }
+
+#[test]
+fn shells_fly_from_ship_to_ship_nose_first() {
+    let hot = |g: &Game| g.world.shells.iter().any(|s| s.lands > s.fired + 15);
+    let mut game = sea_match(hot);
+    game.run(1.0);
+    let mut seen = std::collections::HashMap::new();
+    let (mut frames, mut skids, mut landed) = (0, 0, 0);
+    for _ in 0..3000 {
+        game.advance(0.02);
+        let partial = game.partial() as f32;
+        for shell in &game.world.shells {
+            let flight = &game.flights[&(shell.by, shell.fired)];
+            let at = flight.at + flight.steps[1] * partial;
+            let way = flight.steps[0].lerp(flight.steps[1], partial);
+            let target = game.glide(shell.ship, shell.to);
+            let last = seen.insert((shell.by, shell.fired), (at, shell.lands, at.distance(target)));
+            if let Some((was, ..)) = last
+                && at.distance(was) > 0.1
+            {
+                frames += 1;
+                skids += (way.angle_to(at - was).abs() > 0.15) as u32;
+            } else if last.is_none() && shell.fired == game.world.tick {
+                let gun = game.glide(shell.by, shell.from);
+                assert!(at.distance(gun) < 4.0, "it leaves from the ship: {at} and {gun}");
+            }
+        }
+        let tick = game.world.tick;
+        seen.retain(|_, (_, lands, far)| {
+            if *lands == tick {
+                assert!(*far < 2.0, "it hits what it's meant for, not {far} tiles away");
+                landed += 1;
+            }
+            *lands > tick
+        });
+    }
+    assert!(landed > 5, "{landed} shells");
+    // Only when the target turns just before it hits.
+    assert!(skids * 50 < frames, "it flies where it points, except in {skids} of {frames} frames");
+}

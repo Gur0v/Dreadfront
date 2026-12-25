@@ -100,7 +100,8 @@ pub struct Shell {
     pub ship: u32,
     /// Whose ship fired it.
     pub player: u32,
-    by: u32,
+    /// And which one. It fires once a tick at most.
+    pub by: u32,
     damage: f64,
 }
 

@@ -46,6 +46,8 @@ pub fn draw(p: &mut Painter, game: &Game) {
     let mut map = Map { p, game, world: &game.world, zoom: game.zoom as f64, s: game.scale, screen };
     map.rails();
     map.boats();
+    // Under the ships, so that they come out of the gun and vanish in the hull.
+    map.shells();
     map.warships();
     map.buildings();
     map.ranges();
@@ -282,15 +284,18 @@ impl Map<'_> {
                 self.p.stroke(0.7 * self.zoom, WHITE, &chevron);
             }
         }
+    }
+
+    fn shells(&mut self) {
         for shell in &self.world.shells {
-            let flown = (self.world.tick - shell.fired) as f64 + self.game.partial();
-            let t = (flown / (shell.lands - shell.fired) as f64).min(1.0);
-            let (from, to) = (self.at(shell.from), self.game.pixel_of(self.game.glide(shell.ship, shell.to)));
-            self.bullet(
-                from.lerp(to, t),
-                (to - from).atan2(),
-                self.game.looks.color(self.world, shell.player),
-            );
+            let Some(flight) = self.game.flights.get(&(shell.by, shell.fired)) else { continue };
+            let partial = self.game.partial() as f32;
+            let [last, step] = flight.steps;
+            let at = self.game.pixel_of(flight.at + step * partial);
+            if self.visible(at, 10.0 * self.zoom) {
+                let way = last.lerp(step, partial);
+                self.bullet(at, way.y.atan2(way.x) as f64, self.game.looks.color(self.world, shell.player));
+            }
         }
     }
 
@@ -304,7 +309,18 @@ impl Map<'_> {
         path.quad_to((1.4, 0.6), (0.3, 0.7));
         path.line_to((-1.8, 0.7));
         path.close_path();
-        path.apply_affine(Affine::translate(at.to_vec2()) * Affine::rotate(turn) * Affine::scale(size));
+        let place = Affine::translate(at.to_vec2()) * Affine::rotate(turn) * Affine::scale(size);
+        path.apply_affine(place);
+        // A streak that thins out behind it.
+        for (long, alpha) in [(11.0, 0.2), (7.0, 0.3)] {
+            let mut streak = BezPath::new();
+            streak.move_to((-1.0, -0.6));
+            streak.line_to((-long, 0.0));
+            streak.line_to((-1.0, 0.6));
+            streak.close_path();
+            streak.apply_affine(place);
+            self.p.fill(WHITE.with_alpha(alpha), &streak);
+        }
         self.p.stroke(0.8 * size, BLACK, &path);
         self.p.fill(color, &path);
     }

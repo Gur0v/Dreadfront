@@ -27,6 +27,16 @@ pub const ME: u32 = 1;
 const TICK: f64 = 1.0 / sim::TICKS_PER_SECOND as f64;
 pub const SPEEDS: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
+/// How a shell flies, in the middle of the map's tiles.
+pub struct Flight {
+    /// Where it is at the start of this tick.
+    pub at: Vec2,
+    /// How far it flew in the last tick and flies in this one.
+    pub steps: [Vec2; 2],
+    /// How far its target moves in a tick, evened out.
+    drift: Vec2,
+}
+
 pub struct Game {
     pub world: World,
     /// What the map was made from.
@@ -93,6 +103,8 @@ pub struct Game {
     pub fronts: HashMap<(u32, u32), Vec2>,
     /// Where each ship was in the last three ticks, the latest last.
     wakes: HashMap<u32, [Vec2; 3]>,
+    /// The shells in the air, by who fired them and when.
+    pub flights: HashMap<(u32, u32), Flight>,
     /// The tiles each boat with troops has been on.
     pub trails: HashMap<u32, Vec<u32>>,
     /// The troop bar, gliding after the real number.
@@ -162,6 +174,7 @@ impl Game {
             next_labels: 0.0,
             fronts: HashMap::new(),
             wakes: HashMap::new(),
+            flights: HashMap::new(),
             trails: HashMap::new(),
             shown_troops: 0.0,
             fresh: true,
@@ -271,6 +284,7 @@ impl Game {
         let undecided = self.world.winner.is_none();
         self.world.step(&orders);
         self.follow_ships();
+        self.follow_shells();
         if undecided && self.world.winner.is_some() {
             self.watching = false;
         }
