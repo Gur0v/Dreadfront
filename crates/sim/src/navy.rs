@@ -110,7 +110,7 @@ pub struct Shell {
 pub(crate) struct Lanes(BTreeMap<(u32, u32), Option<Rc<[u32]>>>);
 
 impl World {
-    fn ocean(&self, at: u32) -> bool {
+    pub(crate) fn ocean(&self, at: u32) -> bool {
         self.tiles[at as usize] & tile::OCEAN != 0
     }
 

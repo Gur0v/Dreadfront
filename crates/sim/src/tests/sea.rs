@@ -311,3 +311,11 @@ fn mods_set_what_a_recalled_boat_loses() {
     (0..30).for_each(|_| w.move_boats());
     assert_eq!((w.boats.len(), w.players[1].troops), (0, home + 10_000));
 }
+
+#[test]
+fn ships_go_straight_over_open_water() {
+    let mut w = humans();
+    let way = w.sea_way(at(110, 60), at(140, 75)).expect("open water");
+    assert_eq!((way.len(), way[0], way[30]), (31, at(140, 75), at(110, 60)));
+    assert!(way.windows(2).all(|s| w.distance(s[0], s[1]) <= 2));
+}

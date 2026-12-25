@@ -28,11 +28,13 @@ pub struct Search {
     seen: Vec<(u32, u32)>,
     id: u32,
     queue: Vec<u32>,
+    /// For [`Search::aim`]: what to try next, and where it was reached from.
+    ahead: [Vec<(u32, u32)>; 3],
 }
 
 impl Search {
     pub fn new(tiles: usize) -> Self {
-        Self { seen: vec![(0, 0); tiles], id: 0, queue: Vec::new() }
+        Self { seen: vec![(0, 0); tiles], id: 0, queue: Vec::new(), ahead: Default::default() }
     }
 
     /// Searches breadth-first from `start` until `done`, moving to the tiles `next` gives.
@@ -51,8 +53,7 @@ impl Search {
         while let Some(&at) = self.queue.get(head) {
             head += 1;
             if done(at) {
-                let from = |t: &u32| Some(self.seen[*t as usize].1).filter(|f| f != t);
-                return Some(std::iter::successors(Some(at), from).collect());
+                return Some(self.back(at));
             }
             for n in next(at) {
                 if self.seen[n as usize].0 != self.id {
@@ -62,6 +63,51 @@ impl Search {
             }
         }
         None
+    }
+
+    /// Like [`Search::run`] to a known place, but trying what's closer to it first. `left` is how
+    /// many steps are left at least, and may change by no more than one per step.
+    pub fn aim<I: Iterator<Item = u32>>(
+        &mut self,
+        start: u32,
+        next: impl Fn(u32) -> I,
+        left: impl Fn(u32) -> u32,
+        done: impl Fn(u32) -> bool,
+    ) -> Option<Vec<u32>> {
+        self.id += 1;
+        self.ahead.iter_mut().for_each(Vec::clear);
+        // Steps taken plus steps left, of what's being tried now. The rest is one or two more.
+        let mut length = left(start);
+        self.ahead[0].push((start, start));
+        loop {
+            let Some((at, from)) = self.ahead[0].pop() else {
+                if self.ahead.iter().all(Vec::is_empty) {
+                    return None;
+                }
+                self.ahead.rotate_left(1);
+                length += 1;
+                continue;
+            };
+            if self.seen[at as usize].0 == self.id {
+                continue;
+            }
+            self.seen[at as usize] = (self.id, from);
+            if done(at) {
+                return Some(self.back(at));
+            }
+            let taken = length - left(at) + 1;
+            for n in next(at) {
+                if self.seen[n as usize].0 != self.id {
+                    self.ahead[(taken + left(n) - length) as usize].push((n, at));
+                }
+            }
+        }
+    }
+
+    /// The way from `at` back to where the search began.
+    fn back(&self, at: u32) -> Vec<u32> {
+        let from = |t: &u32| Some(self.seen[*t as usize].1).filter(|f| f != t);
+        std::iter::successors(Some(at), from).collect()
     }
 
     /// Every tile reached from `start`.
