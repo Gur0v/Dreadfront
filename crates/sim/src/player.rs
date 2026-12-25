@@ -39,7 +39,7 @@ pub struct Player {
     pub troops: u64,
     pub tiles: u64,
     pub gold: u64,
-    /// How well a nation thinks. Easy ones follow simple habits, the others plan.
+    /// How well a nation thinks. Weaker ones decide less often and less sharply.
     pub skill: Difficulty,
     /// Has had land, so can't start over.
     pub spawned: bool,

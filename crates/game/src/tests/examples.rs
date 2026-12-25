@@ -1,6 +1,6 @@
 //! The mods in the folder `mods`, and what else mods bring to the screen.
 
-use sim::{Difficulty, Line, Order};
+use sim::{Difficulty, Line, Order, Role};
 use spirv_std::glam::Vec2;
 use winit::dpi::PhysicalSize;
 use winit::keyboard::KeyCode;
@@ -88,6 +88,8 @@ fn archipelago() {
     while game.world.tick < 600 {
         // Nobody conquers the player meanwhile.
         game.world.players[ME as usize].troops = 10_000_000;
+        game.world.players.iter_mut().filter(|p| p.role == Role::Nation).for_each(|p| p.troops = 0);
+        assert!(game.me().alive(), "the match stops without the player");
         game.run(0.1);
     }
     let me = game.me();

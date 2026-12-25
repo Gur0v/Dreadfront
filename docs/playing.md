@@ -112,8 +112,7 @@ it in time goes to stop them, even a damaged one.
 They stay near where you posted them: about 50 tiles for a fight, and 100 to stop a boat or catch a trade ship. Only for
 repairs do they go further. A new order comes first: they shoot on the way, but don't turn around.
 
-Nukes sink every ship in their blast. Nations with a missile silo bomb warships that stand close together off their
-coast, once those are worth clearly more than the bombs, so spread your fleet out.
+Nukes sink every ship in their blast.
 
 Warships can earn up to three chevrons. Sinking a warship is worth one, and so are ten boats or 25 captured trade ships.
 Each chevron adds 20% health and damage.
@@ -146,15 +145,19 @@ everyone.
 
 ## Nations and tribes
 
-Tribes are weak on every difficulty. Nations get smarter. Hard ones also do what Medium ones do, and Impossible ones do
-all of it:
+Tribes are weak on every difficulty. Nations decide with a small neural network that learned by playing against itself.
+It sees only what a player can see, and it can't tell you from another nation. Every difficulty uses the same network.
+Weaker ones decide less often, and more often do something other than what it rates best:
 
-| Difficulty | What nations do |
+| Difficulty | Nations decide every |
 |---|---|
-| Easy | Follow simple habits |
-| Medium | Weigh which war is worth it, and plan their buildings |
-| Hard | Choose allies that help them, land from the sea, raid trade routes, stop trade with those they hate, and fire barrages to break SAMs |
-| Impossible | Decide twice a second, call off lost wars, strike whoever is busy fighting, starve strong neighbors of trade, betray weak allies, and take ports and other buildings on beaches with small landings |
+| Easy | 5 seconds |
+| Medium | 3 seconds |
+| Hard | 1.5 seconds |
+| Impossible | 0.5 seconds |
+
+The network never learned to save up for missile silos or SAMs, so don't expect nukes from nations, or defenses against
+yours.
 
 They also get stronger:
 
@@ -164,6 +167,3 @@ They also get stronger:
 | Medium | 75% | They start smaller and grow a little slower |
 | Hard | 85% | They start smaller and grow a little slower |
 | Impossible | 100% | None. They get the same numbers as you, and no more |
-
-On every difficulty, they pick a war with you the way they would with any nation. On Impossible, keep warships near
-your ports and build everything else away from the beach.

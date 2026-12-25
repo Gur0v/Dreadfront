@@ -23,6 +23,7 @@ mod script;
 mod units;
 mod world;
 
+pub use ai::{AT_ONCE, Brain, CHOICES, Choice, Eyes, MOVE, Net, SELF};
 pub use combat::Attack;
 pub use diplomacy::{ALLIANCE_TICKS, Alliance, RENEW_TICKS, Request};
 pub use effects::{

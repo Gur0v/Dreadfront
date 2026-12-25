@@ -96,7 +96,9 @@ fn boats_glide() {
     path.reverse();
     game.world.boats.push(sim::Boat { id: u32::MAX, path, player: ME, troops: 5000, home: false });
     game.run(0.4);
-    let spot = |game: &Game| game.glide(u32::MAX, game.world.boats[0].at());
+    // Nations have boats out too.
+    let at = |game: &Game| game.world.boats.iter().find(|b| b.id == u32::MAX).expect("still sailing").at();
+    let spot = |game: &Game| game.glide(u32::MAX, at(game));
     let mut last = spot(&game);
     for _ in 0..180 {
         game.advance(1.0 / 60.0);
@@ -111,9 +113,9 @@ fn boats_glide() {
     assert_eq!(spot(&game), last, "it stays put when paused");
 
     let trail = &game.trails[&u32::MAX];
-    assert!(trail.len() > 30 && trail.last() == Some(&game.world.boats[0].at()), "{trail:?}");
+    assert!(trail.len() > 30 && trail.last() == Some(&at(&game)), "{trail:?}");
     game.paused = false;
     game.world.boats.clear();
     game.run(0.2);
-    assert!(game.trails.is_empty(), "a trail goes with its boat");
+    assert!(!game.trails.contains_key(&u32::MAX), "a trail goes with its boat");
 }

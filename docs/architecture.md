@@ -26,7 +26,7 @@ In `crates/sim/src`, each file is one topic:
 | `script.rs` | What a mod's code can hook into, whether it's WebAssembly or native |
 | `diplomacy.rs` | Alliances, gifts, embargoes and opinions |
 | `map.rs` | Making the map |
-| `ai/` | `simple.rs` for tribes and Easy nations, `planner.rs` for the harder ones |
+| `ai/` | `look.rs` lists what a nation can do, `brain.rs` picks, `tribe.rs` runs tribes |
 
 In `crates/game/src`:
 
@@ -107,6 +107,8 @@ fights, going further lost more ships in tests.
 
 ## The AI
 
-Computer players see the same world as you and act only through orders. The planner scans its borders once per decision,
-then weighs each move by what it gains against what it costs. A harder nation looks at more kinds of moves and thinks
-more often. The `Wits` tables in `planner.rs` set how each level judges.
+Computer players see the same world as you and act only through orders. Tribes follow fixed habits. When a nation
+decides, `look.rs` turns the world into numbers about itself and lists its legal moves in three groups (war, money and
+talk), each with numbers about the move and who it's aimed at. `brain.rs` has one small network per group that rates
+every move, and picks one. The weights are in `brain.bin`, which `examples/train.rs` made
+([how](development.md#training-the-ai)). Changing what the network sees or can do means training it again.

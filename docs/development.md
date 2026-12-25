@@ -70,3 +70,25 @@ cargo run --release -p sim --example arena impossible hard 20 15
 
 Use it for any change to the AI. Results vary a lot from map to map, so look at the "give or take" too. If you tuned a
 setting, check it on maps you didn't tune it on.
+
+## Training the AI
+
+This trains the nations' network for 600 minutes on 11 threads, in the folder `brains`. It starts from the shipped
+`brain.bin`, and carries on where it left off if you run it again:
+
+```bash
+cargo run --release -p sim --example train play brains 600 11
+```
+
+Every 60 rounds it plays the shipped network and a few strategies that are easy to fall for, on maps it doesn't train
+on, and keeps the best one in `brains/best.bin`. To compare that with another network over 24 maps, or to see what
+nations waste:
+
+```bash
+cargo run --release -p sim --example train test brains 24 11 0 other/brain.bin
+cargo run --release -p sim --example train stats brains 16 11
+```
+
+`test` and `gauntlet` use `brains/brain.bin`. To ship a network, copy it to `crates/sim/src/ai/brain.bin`, then check the
+difficulties against each other with `arena`. `RATE` sets the learning rate, `UNSURE` how much war, money and talk moves
+get explored, and `TARGET` names a network to train against alone, to find what beats it.

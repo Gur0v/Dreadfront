@@ -41,7 +41,12 @@ fn draws_the_game() {
     let home = (2048 * 300..2048 * 900).find(land).expect("room to start");
     game.world.step(&[Order::Spawn { player: ME, at: home }]);
     game.run(1.0);
+    // Kept weak, or they gang up on someone who attacks all of them.
+    let weaken = |game: &mut Game| {
+        game.world.players.iter_mut().filter(|p| p.role == Role::Nation).for_each(|p| p.troops = 0);
+    };
     for _ in 0..60 {
+        weaken(&mut game);
         game.world.players[ME as usize].troops = 2_000_000;
         let near: Vec<u32> = (0..12).filter(|&p| p != ME && game.world.touches(ME, p)).collect();
         game.orders.push(Order::Attack { player: ME, target: 0, troops: 100_000 });
@@ -59,7 +64,10 @@ fn draws_the_game() {
         game.orders.push(Order::Build { player: ME, kind, at });
         game.run(0.1);
     }
-    game.run(35.0);
+    for _ in 0..35 {
+        weaken(&mut game);
+        game.run(1.0);
+    }
     game.world.players.iter_mut().filter(|p| p.role == Role::Nation).for_each(|p| p.gold += 8_000_000);
     let foe = (0..game.world.tiles.len() as u32)
         .find(|&t| game.world.owner(t) > ME && game.world.owner(t) < 72)

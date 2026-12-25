@@ -1,7 +1,6 @@
 //! Lets two kinds of nations fight over the same maps, with the same bonuses for both:
 //! `cargo run --release -p sim --example arena -- impossible easy`.
-//! Easy is the simple AI, thinking as fast as Impossible does. Pass the number of maps and the
-//! minutes to play as well, 20 and 15 by default. Every map is played twice, with sides swapped.
+//! Pass the number of maps and the minutes to play as well, 20 and 15 by default. Every map is played twice, with sides swapped.
 #![expect(clippy::disallowed_methods, reason = "it measures time")]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
